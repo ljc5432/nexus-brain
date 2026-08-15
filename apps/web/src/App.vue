@@ -1,81 +1,109 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted } from "vue";
+import { computed, onBeforeUnmount, onMounted, watch } from "vue";
 
 import ServiceCard from "./components/ServiceCard.vue";
+import WorkspacePanel from "./components/WorkspacePanel.vue";
+import WorkspaceSidebar from "./components/WorkspaceSidebar.vue";
 import { useRuntimeStore } from "./stores/runtime";
+import { useWorkspaceStore } from "./stores/workspaces";
 
 const runtime = useRuntimeStore();
+const workspaces = useWorkspaceStore();
 
 const services = computed(() => {
   if (!runtime.snapshot) return [];
   return [runtime.snapshot.api, runtime.snapshot.qdrant, runtime.snapshot.worker];
 });
 
-onMounted(() => runtime.startPolling());
+watch(
+  () => runtime.ready,
+  (ready) => {
+    if (ready) void workspaces.initialize();
+  },
+);
+
+onMounted(() => {
+  runtime.startPolling();
+  if (runtime.ready) void workspaces.initialize();
+});
+
 onBeforeUnmount(() => runtime.stopPolling());
+
+async function createWorkspace(name: string, description: string | null): Promise<void> {
+  try {
+    await workspaces.create(name, description);
+  } catch {
+    // The store keeps the user-facing error. Event handlers intentionally avoid duplicate alerts.
+  }
+}
+
+async function renameWorkspace(workspaceId: string, name: string): Promise<void> {
+  try {
+    await workspaces.rename(workspaceId, name);
+  } catch (reason) {
+    workspaces.error = reason instanceof Error ? reason.message : String(reason);
+  }
+}
+
+async function archiveWorkspace(workspaceId: string): Promise<void> {
+  try {
+    await workspaces.archive(workspaceId);
+  } catch (reason) {
+    workspaces.error = reason instanceof Error ? reason.message : String(reason);
+  }
+}
 </script>
 
 <template>
-  <main class="shell">
-    <section class="hero">
-      <p class="eyebrow">NEXUS-BRAIN 2.0 · S1 DESKTOP RUNTIME</p>
-      <h1>One window. Three managed services.</h1>
-      <p class="subtitle">
-        Tauri now supervises the API, Qdrant and Worker instead of requiring three developer terminals.
-      </p>
-
-      <div v-if="!runtime.insideDesktop" class="notice">
-        Browser mode only validates the Vue shell. Start the Tauri desktop app to inspect managed runtime services.
+  <main class="app-shell">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">NEXUS-BRAIN 2.0 · S2</p>
+        <strong>Knowledge → Reasoning → Action → Evaluation</strong>
       </div>
+      <div class="runtime-pill" :class="{ ready: runtime.ready }">
+        <span class="dot" :class="{ ready: runtime.ready }" />
+        {{ runtime.ready ? "Runtime ready" : "Runtime starting" }}
+      </div>
+    </header>
 
-      <template v-else>
-        <div class="runtime-summary">
-          <span class="dot" :class="{ ready: runtime.ready }" />
-          <div>
-            <strong>{{ runtime.ready ? "Desktop runtime ready" : "Desktop runtime starting" }}</strong>
-            <p v-if="runtime.snapshot">Data: {{ runtime.snapshot.data_dir }}</p>
-          </div>
-        </div>
+    <div v-if="!runtime.insideDesktop" class="browser-notice">
+      Browser mode can render the Vue shell, but persistent Workspace APIs are available through the Tauri desktop runtime.
+    </div>
 
-        <div v-if="runtime.snapshot" class="service-grid">
-          <ServiceCard v-for="service in services" :key="service.name" :service="service" />
-        </div>
+    <div v-else class="product-layout">
+      <WorkspaceSidebar
+        :workspaces="workspaces.items"
+        :active-id="workspaces.context.workspace_id"
+        :disabled="!runtime.ready || workspaces.loading"
+        @select="workspaces.select"
+        @create="createWorkspace"
+      />
 
-        <p v-if="runtime.error" class="error">{{ runtime.error }}</p>
-        <p v-if="runtime.snapshot?.last_error" class="error">
-          Runtime startup error: {{ runtime.snapshot.last_error }}
-        </p>
+      <WorkspacePanel
+        :workspace="workspaces.activeWorkspace"
+        :storage="workspaces.storage"
+        :disabled="!runtime.ready || workspaces.loading"
+        @rename="renameWorkspace"
+        @archive="archiveWorkspace"
+      />
+    </div>
 
-        <div class="actions">
-          <button type="button" :disabled="runtime.loading" @click="runtime.restart">
-            {{ runtime.loading ? "Restarting…" : "Restart runtime" }}
-          </button>
-          <button type="button" class="secondary" @click="runtime.refreshLogs">Refresh logs</button>
-        </div>
+    <p v-if="workspaces.error" class="error global-error">{{ workspaces.error }}</p>
+    <p v-if="runtime.error || runtime.snapshot?.last_error" class="error global-error">
+      {{ runtime.error || runtime.snapshot?.last_error }}
+    </p>
 
-        <section
-          v-if="runtime.snapshot && !runtime.snapshot.first_run_completed"
-          class="wizard"
-        >
-          <p class="eyebrow">FIRST-RUN CHECK</p>
-          <h2>Runtime foundation</h2>
-          <p>
-            S1 verifies local process lifecycle and persistent data paths. Provider configuration is intentionally deferred to S3.
-          </p>
-          <button
-            type="button"
-            :disabled="!runtime.ready"
-            @click="runtime.completeFirstRun"
-          >
-            Complete runtime setup
-          </button>
-        </section>
-
-        <details v-if="runtime.logs.length" class="logs">
-          <summary>Runtime logs (latest {{ runtime.logs.length }})</summary>
-          <pre><code>{{ runtime.logs.map((item) => `[${item.service}/${item.stream}] ${item.line}`).join("\n") }}</code></pre>
-        </details>
-      </template>
-    </section>
+    <details v-if="runtime.insideDesktop && runtime.snapshot" class="runtime-details">
+      <summary>Runtime diagnostics</summary>
+      <div class="service-grid">
+        <ServiceCard v-for="service in services" :key="service.name" :service="service" />
+      </div>
+      <div class="actions">
+        <button type="button" :disabled="runtime.loading" @click="runtime.restart">Restart runtime</button>
+        <button type="button" class="secondary" @click="runtime.refreshLogs">Refresh logs</button>
+      </div>
+      <pre v-if="runtime.logs.length"><code>{{ runtime.logs.map((item) => `[${item.service}/${item.stream}] ${item.line}`).join("\n") }}</code></pre>
+    </details>
   </main>
 </template>

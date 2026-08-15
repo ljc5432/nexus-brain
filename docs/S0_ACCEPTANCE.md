@@ -1,7 +1,7 @@
-# S0-S1 Engineering Acceptance Record
+# S0-S2 Engineering Acceptance Record
 
-This is the single engineering acceptance file for the foundation/runtime phases. Do not create
-per-fix documents; corrections are folded into the canonical code and this record.
+This is the single engineering acceptance file for foundation/runtime/storage phases. Do not create
+per-fix documents; ordinary corrections are folded into canonical code and this record.
 
 ## S0 · G0 Foundation — PASS
 
@@ -16,48 +16,57 @@ per-fix documents; corrections are folded into the canonical code and this recor
 - [x] Rust stable MSVC / Cargo / Tauri shell
 - [x] browser and desktop shell smoke tests
 
-## S1 · Desktop Runtime
+## S1 · G1 Desktop Runtime — PASS
 
-### NB2-DESK-01 · FastAPI sidecar
+- [x] API/Worker/Qdrant are supervised by one Tauri entry point
+- [x] dynamic loopback ports + readiness contracts
+- [x] protected API/Worker graceful shutdown
+- [x] Qdrant persistent application-data directory
+- [x] single-instance behavior
+- [x] closing desktop terminates child PIDs
+- [x] first-run runtime check
+- [x] G1 automated and manual gates completed
 
-- [ ] `/health/live` = 200
-- [ ] `/health/ready` = 200 after lifespan initialization
-- [ ] `/version` returns API version + Python version
-- [ ] Tauri starts API without a separate developer terminal
+## S2 · Storage / Workspace
 
-### NB2-DESK-02 · Runtime supervisor
+### NB2-STO-01 · SQLite Storage Foundation
 
-- [ ] API/Worker ports are dynamic loopback ports
-- [ ] stdout/stderr are captured in bounded runtime logs
-- [ ] second app launch focuses the first instance
-- [ ] API/Worker receive protected graceful shutdown request
-- [ ] closing app terminates all child PIDs
+- [ ] database path is `<app-data>/database/nexus-brain.db`
+- [ ] `PRAGMA journal_mode = WAL`
+- [ ] `PRAGMA foreign_keys = ON`
+- [ ] bounded SQLite busy timeout
+- [ ] API readiness includes database readiness
 
-### NB2-DESK-03 · Qdrant manager
+### NB2-STO-02 · Alembic Schema / Migration
 
-- [ ] development binary pinned to Qdrant 1.19.0
-- [ ] Qdrant binds to `127.0.0.1` with dynamic HTTP/gRPC ports
-- [ ] `/readyz` passes
-- [ ] storage directory is `<app-data>/vector/qdrant`, never `%TEMP%`
-- [ ] restart reuses the same data directory
+- [ ] initial revision `20260815_0001` applies automatically
+- [ ] repeated startup is migration-idempotent
+- [ ] schema contains only S2-owned `workspaces` + `app_state`
+- [ ] migration failure prevents API readiness
 
-### NB2-DESK-04 · Worker lifecycle
+### NB2-STO-03 · Workspace Domain
 
-- [ ] Worker runs as an independent process
-- [ ] Worker `/health/live`, `/health/ready`, `/version` pass
-- [ ] Worker shutdown is independent from API code path
+- [ ] create/list/get/update pass
+- [ ] archive is soft; no public hard-delete endpoint
+- [ ] active workspace names are duplicate-protected after normalization
+- [ ] archived workspace name may be reused
+- [ ] unknown/archived workspace operations use stable API error codes
 
-> Durable Job persistence is **not** implemented in S1. It is accepted only after the formal SQLite
-> storage/job schema exists in S2/S4. This avoids a disposable temporary queue.
+### NB2-STO-04 · Workspace Context
 
-### NB2-DESK-05 · First-run runtime wizard
+- [ ] first workspace becomes active automatically
+- [ ] active workspace can be changed explicitly
+- [ ] active selection survives API/desktop restart
+- [ ] archiving active workspace selects another active workspace or clears context
 
-- [ ] new app data directory shows first-run runtime check
-- [ ] wizard cannot complete until API/Qdrant/Worker are all ready
-- [ ] completion marker is persisted under app config directory
-- [ ] Provider configuration is explicitly deferred to S3 (no mock Provider state)
+### NB2-STO-05 · Desktop Workspace UI
 
-## G1 · Desktop Boot Gate
+- [ ] Workspace list and active Workspace render in Tauri
+- [ ] create/select/rename/archive flow works through the local API bridge
+- [ ] Storage status displays WAL/foreign-keys/migration state
+- [ ] S1 runtime diagnostics remain available without becoming the main product UI
+
+## G2 · Persistent Workspace Gate
 
 Automated:
 
@@ -71,5 +80,5 @@ Manual:
 corepack pnpm --dir apps/desktop run dev
 ```
 
-G1 is PASS only when one Tauri entry point starts/observes/stops API + Qdrant + Worker and repeated
-launch/close tests leave no child processes behind.
+G2 is PASS only when workspaces and active selection survive a full desktop close/relaunch, the
+SQLite status remains healthy, and the S1 child-process shutdown guarantees still hold.

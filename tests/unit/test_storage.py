@@ -1,0 +1,45 @@
+from pathlib import Path
+
+from nexus_core.storage import StorageRuntime
+from sqlalchemy import text
+
+
+def test_storage_bootstrap_enables_sqlite_safety_pragmas(tmp_path: Path) -> None:
+    database_path = tmp_path / "database" / "nexus-brain.db"
+    storage = StorageRuntime(database_path)
+    try:
+        storage.initialize()
+        status = storage.status()
+
+        assert database_path.is_file()
+        assert status.ready is True
+        assert status.database_path == str(database_path)
+        assert status.journal_mode == "wal"
+        assert status.foreign_keys is True
+        assert status.migration_revision == "20260815_0001"
+    finally:
+        storage.close()
+
+
+def test_migration_is_idempotent(tmp_path: Path) -> None:
+    database_path = tmp_path / "database" / "nexus-brain.db"
+
+    first = StorageRuntime(database_path)
+    try:
+        first.initialize()
+    finally:
+        first.close()
+
+    second = StorageRuntime(database_path)
+    try:
+        second.initialize()
+        with second.engine.connect() as connection:
+            workspace_table_count = connection.execute(
+                text(
+                    "SELECT COUNT(*) FROM sqlite_master "
+                    "WHERE type = 'table' AND name = 'workspaces'"
+                )
+            ).scalar_one()
+        assert workspace_table_count == 1
+    finally:
+        second.close()

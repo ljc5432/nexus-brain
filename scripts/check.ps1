@@ -30,5 +30,5 @@ Invoke-Step "desktop cargo tests" { corepack pnpm --dir apps/desktop run test }
 Invoke-Step "Qdrant version" { & $Qdrant --version }
 
 Write-Host ""
-Write-Host "G1 AUTOMATED CHECKS PASS" -ForegroundColor Green
-Write-Host "Manual gate remains: launch desktop, confirm API/Qdrant/Worker ready, close app, confirm child PIDs exit."
+Write-Host "G2 AUTOMATED CHECKS PASS" -ForegroundColor Green
+Write-Host "Manual gate remains: create/select workspaces, close desktop, relaunch, and confirm persistence + child-process cleanup."

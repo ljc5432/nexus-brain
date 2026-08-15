@@ -2,113 +2,138 @@
 
 Local-first AI Knowledge & Action Agent Workspace.
 
-The repository is a clean-room rewrite. S0 established the engineering baseline; S1 adds a
-Tauri-managed desktop runtime so the product can boot from one window instead of three terminals.
+S0 established the engineering baseline, S1 established the Tauri-managed desktop runtime, and S2
+adds the first persistent business boundary: **Workspace + SQLite storage**.
 
-## Current phase: S1 Desktop Runtime
+## Current phase: S2 Storage / Workspace
 
-Tauri supervises three loopback-only processes:
+The desktop runtime remains the only normal entry point:
 
 ```text
 Nexus Brain (Tauri)
-├─ FastAPI API     dynamic 127.0.0.1 port
-├─ Local Worker    dynamic 127.0.0.1 port
-└─ Qdrant          dynamic HTTP + gRPC ports
+├─ FastAPI API
+│  └─ SQLite / Alembic
+│     ├─ workspaces
+│     └─ app_state
+├─ Local Worker
+└─ Qdrant
 ```
 
-The application data directory is resolved by Tauri and injected into every child process. Qdrant
-stores data under `<app-data>/vector/qdrant`; no service writes durable data into the repository or
-`%TEMP%`.
+Durable business data is stored under the application data directory. The S2 SQLite database is:
 
-### Why the Worker is still small in S1
+```text
+<app-data>/database/nexus-brain.db
+```
 
-S1 proves **process isolation + health + shutdown** only. The SQLite durable Job queue is introduced
-with the formal storage layer in S2/S4. We intentionally do not create a temporary queue implementation
-just to satisfy an early milestone.
+The database enables WAL mode, foreign keys and a bounded busy timeout. API readiness now includes a
+real SQLite query after migrations have completed.
+
+## S2 boundary
+
+S2 implements:
+
+- SQLite storage runtime and idempotent Alembic migrations;
+- Workspace create/list/read/update/archive;
+- persistent active Workspace Context;
+- Tauri-to-local-API bridge for the webview;
+- desktop Workspace shell;
+- restart persistence tests.
+
+S2 intentionally does **not** implement document ingestion, embeddings, chat, model providers,
+Agent execution or durable jobs. Those remain owned by later phases.
 
 ## Development prerequisites
 
 - Python 3.12 project virtual environment: `.venv`
-- Node.js + Corepack; project pins pnpm 10.32.0
+- Node.js + Corepack; project-pinned pnpm
 - Rust stable MSVC + Visual Studio C++ Build Tools
-- Qdrant 1.19.0 development binary
+- Qdrant 1.19.0 development runtime from S1
 
-Python packages are always installed inside `.venv`, never into system Python.
+Python packages are always installed into the project `.venv`, never system Python.
 
-## One-time setup
+## Apply S2 dependencies
+
+After extracting the S2 incremental patch over the G1 checkpoint:
 
 ```powershell
 cd D:\code\leetcode\nexus-brain
-
-# Python/Node dependencies (existing S0 step)
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements\dev.txt
 corepack pnpm install
-
-# S1: fetch the pinned Windows Qdrant binary used by the desktop supervisor
-.\scripts\bootstrap-runtime.ps1
 ```
 
-## Main launch command
+No new standalone runtime must be started for S2.
 
-This is the normal S1 development entry point. **Do not manually start API/Qdrant/Worker first.**
+## Main launch command
 
 ```powershell
 corepack pnpm --dir apps/desktop run dev
 ```
 
-Expected desktop state:
+The expected S2 user flow is:
 
 ```text
-api       ready
-qdrant    ready
-worker    ready
-Desktop runtime ready
+launch desktop
+  → API migrates/opens SQLite
+  → runtime becomes ready
+  → create Workspace
+  → Workspace becomes active
+  → close app
+  → relaunch
+  → Workspace + active selection are restored
 ```
 
-A second Nexus-Brain launch focuses the existing window instead of spawning another runtime set.
-Closing the application waits for API/Worker graceful shutdown and terminates remaining children.
+## Optional API-only debugging
 
-## Optional component-only debugging
-
-These commands exist only for troubleshooting individual services:
+Use component-only commands only when debugging the API. The normal product entry remains Tauri.
 
 ```powershell
 .\scripts\dev-api.ps1 -Port 8000
-.\scripts\dev-worker.ps1 -Port 8001
 ```
 
-Health contracts:
+Useful S2 endpoints:
 
 ```text
-GET /health/live
-GET /health/ready
-GET /version
+GET    /health/ready
+GET    /api/v1/storage/status
+GET    /api/v1/workspaces
+POST   /api/v1/workspaces
+GET    /api/v1/workspaces/{workspace_id}
+PATCH  /api/v1/workspaces/{workspace_id}
+POST   /api/v1/workspaces/{workspace_id}/archive
+GET    /api/v1/workspace-context
+PUT    /api/v1/workspace-context
 ```
 
-Qdrant uses its native `/readyz` endpoint.
+Hard delete is intentionally not exposed in S2.
 
-## Automated S1 checks
+## Automated G2 checks
 
 ```powershell
 .\scripts\check.ps1
 ```
 
-The final G1 manual gate additionally verifies:
+The test suite covers database bootstrap, WAL/foreign-key pragmas, migration idempotency, Workspace
+CRUD, soft archive, duplicate active-name protection, active context and API-restart persistence.
 
-1. Launch only `corepack pnpm --dir apps/desktop run dev`.
-2. API, Qdrant and Worker all become `ready` in the desktop UI.
-3. Record their PIDs from the UI.
-4. Launch Nexus-Brain again: the existing window is focused; no second service set appears.
-5. Close Nexus-Brain.
-6. Confirm the three recorded PIDs no longer exist.
-7. Relaunch and confirm Qdrant uses the same application data directory.
+## Manual G2 gate
+
+1. Run `corepack pnpm --dir apps/desktop run dev`.
+2. Confirm API/Qdrant/Worker are ready.
+3. Create at least two workspaces.
+4. Select the second workspace and rename it.
+5. Close Nexus-Brain normally.
+6. Confirm the S1 child-process shutdown check still passes.
+7. Relaunch with the same command.
+8. Confirm both workspaces still exist and the second workspace is still active.
+9. Confirm Storage shows `WAL`, `Foreign keys ON`, and migration `20260815_0001`.
+10. Archive the active workspace and confirm another active workspace is selected automatically.
+
+G2 passes only after automated checks and this persistence/restart flow both pass.
 
 ## Phase boundaries
 
-- S1: desktop process lifecycle only.
-- S2: SQLite/Alembic/core schema/Workspace isolation.
-- S3: Model Provider settings and chat streaming.
-- S4: durable ingestion/job queue + Qdrant indexing.
-
-This boundary is deliberate: S1 must not hide unfinished storage/model functionality behind mock data.
+- S2: persistent SQLite + Workspace isolation.
+- S3: Model Provider abstraction, encrypted/appropriate secret handling and chat transport.
+- S4: ingestion + durable jobs + Qdrant indexing.
+- S5: QueryGraph / Hybrid RAG.
