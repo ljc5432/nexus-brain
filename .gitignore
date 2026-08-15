@@ -1,0 +1,62 @@
+# Secrets / local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Node / frontend
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+.vite/
+.pnpm-store/
+
+# Rust / Tauri
+target/
+**/target/
+
+# Downloaded runtime binaries: source code tracks the bootstrap script, not vendor executables.
+vendor/qdrant/*/*.exe
+vendor/qdrant/*/*.zip
+vendor/qdrant/*/static/
+
+# Application/user data
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+*.wal
+*.shm
+data/
+runtime/
+qdrant_storage/
+.nexus-brain/
+logs/
+*.log
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Release/build output
+build/
+release/
+*.exe
+*.msi
+*.msix

@@ -1,0 +1,32 @@
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: .venv/Scripts/python.exe -m ruff check .
+        language: system
+        pass_filenames: false
+
+      - id: ruff-format
+        name: ruff format check
+        entry: .venv/Scripts/python.exe -m ruff format --check .
+        language: system
+        pass_filenames: false
+
+      - id: mypy
+        name: mypy
+        entry: .venv/Scripts/python.exe -m mypy
+        language: system
+        pass_filenames: false
+
+      - id: repository-hygiene
+        name: repository hygiene
+        entry: .venv/Scripts/python.exe scripts/repo_hygiene.py
+        language: system
+        pass_filenames: false
+
+      - id: secret-scan
+        name: secret scan
+        entry: .venv/Scripts/python.exe scripts/check_secrets.py
+        language: system
+        pass_filenames: false

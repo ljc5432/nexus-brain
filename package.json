@@ -1,0 +1,14 @@
+{
+  "name": "nexus-brain",
+  "private": true,
+  "packageManager": "pnpm@10.32.0",
+  "scripts": {
+    "web:dev": "corepack pnpm --dir apps/web run dev",
+    "web:build": "corepack pnpm --dir apps/web run build",
+    "web:typecheck": "corepack pnpm --dir apps/web run typecheck",
+    "web:preview": "corepack pnpm --dir apps/web run preview",
+    "desktop:dev": "corepack pnpm --dir apps/desktop run dev",
+    "desktop:check": "corepack pnpm --dir apps/desktop run check",
+    "desktop:build": "corepack pnpm --dir apps/desktop run build"
+  }
+}
