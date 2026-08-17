@@ -4,18 +4,23 @@ import platform
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
+import httpx
 from fastapi import Depends, FastAPI, Request, Response, status
 from nexus_core.config import Settings, get_settings
 from nexus_core.errors import install_exception_handlers
 from nexus_core.http_middleware import RequestContextMiddleware
 from nexus_core.logging import configure_logging
+from nexus_core.model_gateway import CredentialStore, ModelGatewayRuntime
 from nexus_core.runtime_auth import require_runtime_token, runtime_token_header
 from nexus_core.storage import StorageRuntime
 
+from nexus_api.dependencies import require_product_runtime_token
+from nexus_api.routes.model_gateway import router as model_gateway_router
+from nexus_api.routes.models import router as models_router
 from nexus_api.routes.storage import router as storage_router
 from nexus_api.routes.workspaces import router as workspace_router
 
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.3.0"
 ShutdownCallback = Callable[[], None]
 
 
@@ -23,11 +28,14 @@ def create_app(
     settings: Settings | None = None,
     *,
     shutdown_callback: ShutdownCallback | None = None,
+    credential_store: CredentialStore | None = None,
+    model_http_client: httpx.AsyncClient | None = None,
 ) -> FastAPI:
-    """Create the FastAPI sidecar with S2 persistent storage readiness.
+    """Create the FastAPI sidecar with S3 model gateway infrastructure.
 
-    S1 considered the API ready after its application-data directory was writable. S2 tightens the
-    contract: migrations must succeed and SQLite must answer a live query before readiness is true.
+    Provider configuration is persistent SQLite business state, while API secrets are kept in the
+    operating-system credential store. The injected client/store hooks keep tests deterministic and
+    avoid touching real credentials or the public internet.
     """
 
     resolved = settings or get_settings()
@@ -44,12 +52,18 @@ def create_app(
 
         storage = StorageRuntime(paths.database_dir / "nexus-brain.db")
         storage.initialize()
+        model_runtime = ModelGatewayRuntime(
+            credential_store=credential_store,
+            http_client=model_http_client,
+        )
         app.state.storage = storage
+        app.state.model_runtime = model_runtime
         app.state.ready = True
         try:
             yield
         finally:
             app.state.ready = False
+            await model_runtime.close()
             storage.close()
 
     app = FastAPI(
@@ -59,10 +73,17 @@ def create_app(
         redoc_url=None,
         lifespan=lifespan,
     )
+    app.state.settings = resolved
     app.add_middleware(RequestContextMiddleware)
     install_exception_handlers(app)
-    app.include_router(storage_router)
-    app.include_router(workspace_router)
+
+    # Product endpoints are protected when the API is launched by Tauri. Health/version endpoints
+    # remain public loopback probes so RuntimeSupervisor can determine lifecycle state.
+    product_dependencies = [Depends(require_product_runtime_token)]
+    app.include_router(storage_router, dependencies=product_dependencies)
+    app.include_router(workspace_router, dependencies=product_dependencies)
+    app.include_router(models_router, dependencies=product_dependencies)
+    app.include_router(model_gateway_router, dependencies=product_dependencies)
 
     @app.get("/health/live", tags=["runtime"])
     async def health_live() -> dict[str, str]:
@@ -71,8 +92,12 @@ def create_app(
     @app.get("/health/ready", tags=["runtime"])
     async def health_ready(request: Request, response: Response) -> dict[str, str | bool]:
         storage = getattr(request.app.state, "storage", None)
+        model_runtime = getattr(request.app.state, "model_runtime", None)
         database_ready = isinstance(storage, StorageRuntime) and storage.ping()
-        ready = bool(getattr(request.app.state, "ready", False)) and database_ready
+        gateway_ready = isinstance(model_runtime, ModelGatewayRuntime)
+        ready = (
+            bool(getattr(request.app.state, "ready", False)) and database_ready and gateway_ready
+        )
         if not ready:
             response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
         return {
@@ -80,6 +105,7 @@ def create_app(
             "service": "api",
             "ready": ready,
             "database_ready": database_ready,
+            "model_gateway_ready": gateway_ready,
         }
 
     @app.get("/version", tags=["runtime"])
@@ -101,7 +127,7 @@ def create_app(
 
     @app.get("/foundation", tags=["foundation"])
     async def foundation() -> dict[str, str]:
-        return {"status": "ok", "profile": resolved.profile, "stage": "S2"}
+        return {"status": "ok", "profile": resolved.profile, "stage": "S3"}
 
     return app
 

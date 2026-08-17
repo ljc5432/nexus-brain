@@ -41,6 +41,7 @@ pub fn run() {
             commands::runtime_logs,
             commands::complete_first_run,
             commands::local_api_request,
+            commands::local_api_stream,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Nexus-Brain");

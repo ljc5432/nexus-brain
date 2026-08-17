@@ -1,3 +1,5 @@
+use serde_json::Value;
+use tauri::ipc::Channel;
 use tauri::State;
 
 use crate::runtime::model::{LocalApiRequest, LocalApiResponse, RuntimeLogLine, RuntimeSnapshot};
@@ -34,7 +36,18 @@ pub async fn local_api_request(
     supervisor: State<'_, RuntimeSupervisor>,
     request: LocalApiRequest,
 ) -> Result<LocalApiResponse, String> {
-    // The webview never receives the ephemeral runtime shutdown token. Product REST requests are
-    // forwarded through this narrow /api/v1 bridge instead of enabling permissive browser CORS.
+    // Vue never receives the ephemeral runtime token. Rust injects it while forwarding only
+    // allow-listed /api/v1 product requests to the dynamic FastAPI loopback address.
     supervisor.api_request(request).await
+}
+
+#[tauri::command]
+pub async fn local_api_stream(
+    supervisor: State<'_, RuntimeSupervisor>,
+    request: LocalApiRequest,
+    on_event: Channel<Value>,
+) -> Result<(), String> {
+    // A Channel carries normalized NDJSON model events incrementally to Vue. Keeping provider SSE
+    // behind FastAPI means the desktop bridge never needs vendor-specific stream parsing.
+    supervisor.api_stream(request, on_event).await
 }

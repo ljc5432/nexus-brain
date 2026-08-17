@@ -1,0 +1,403 @@
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from typing import cast
+from uuid import uuid4
+
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from nexus_core.errors import ApiError
+from nexus_core.model_gateway.credentials import CredentialStoreError
+from nexus_core.model_gateway.errors import ModelGatewayError
+from nexus_core.model_gateway.gateway import ProviderTarget
+from nexus_core.model_gateway.repository import (
+    ModelProfileRepository,
+    ModelProviderRepository,
+    ModelSettingsRepository,
+)
+from nexus_core.model_gateway.runtime import ModelGatewayRuntime
+from nexus_core.model_gateway.schemas import (
+    CredentialStatusRead,
+    EmbeddingRead,
+    GenerationRead,
+    GenerationRequest,
+    ModelCapabilities,
+    ModelCreate,
+    ModelRead,
+    ModelSettingsRead,
+    ModelSettingsUpdate,
+    ModelUpdate,
+    ProviderConnectivityRead,
+    ProviderCreate,
+    ProviderRead,
+    ProviderType,
+    ProviderUpdate,
+    StreamEvent,
+)
+from nexus_core.storage.models import ModelProfileModel, ModelProviderModel, utc_now
+
+
+def normalized_name_key(value: str) -> str:
+    return " ".join(value.split()).casefold()
+
+
+class ModelService:
+    """Business rules for provider configuration, model registry and model execution."""
+
+    def __init__(self, session: Session, runtime: ModelGatewayRuntime) -> None:
+        self.session = session
+        self.runtime = runtime
+        self.providers = ModelProviderRepository(session)
+        self.models = ModelProfileRepository(session)
+        self.settings = ModelSettingsRepository(session)
+
+    def list_providers(self) -> list[ProviderRead]:
+        return [self._provider_read(item) for item in self.providers.list()]
+
+    def get_provider(self, provider_id: str) -> ProviderRead:
+        return self._provider_read(self._require_provider(provider_id))
+
+    def create_provider(self, payload: ProviderCreate) -> ProviderRead:
+        now = utc_now()
+        provider = ModelProviderModel(
+            id=str(uuid4()),
+            name=payload.name,
+            name_key=normalized_name_key(payload.name),
+            provider_type=payload.provider_type,
+            base_url=payload.base_url,
+            timeout_seconds=payload.timeout_seconds,
+            max_retries=payload.max_retries,
+            requires_credential=payload.requires_credential,
+            enabled=True,
+            created_at=now,
+            updated_at=now,
+        )
+        self.providers.add(provider)
+        self._commit_or_conflict(
+            "MODEL_PROVIDER_NAME_CONFLICT", "A provider with this name already exists."
+        )
+        return self._provider_read(provider)
+
+    def update_provider(self, provider_id: str, payload: ProviderUpdate) -> ProviderRead:
+        provider = self._require_provider(provider_id)
+        if "name" in payload.model_fields_set and payload.name is not None:
+            provider.name = payload.name
+            provider.name_key = normalized_name_key(payload.name)
+        if "base_url" in payload.model_fields_set and payload.base_url is not None:
+            provider.base_url = payload.base_url
+        if "timeout_seconds" in payload.model_fields_set and payload.timeout_seconds is not None:
+            provider.timeout_seconds = payload.timeout_seconds
+        if "max_retries" in payload.model_fields_set and payload.max_retries is not None:
+            provider.max_retries = payload.max_retries
+        if (
+            "requires_credential" in payload.model_fields_set
+            and payload.requires_credential is not None
+        ):
+            if provider.provider_type == "openai" and not payload.requires_credential:
+                raise ApiError(
+                    code="MODEL_PROVIDER_INVALID",
+                    message="OpenAI providers require credentials.",
+                    status_code=422,
+                )
+            provider.requires_credential = payload.requires_credential
+        if "enabled" in payload.model_fields_set and payload.enabled is not None:
+            provider.enabled = payload.enabled
+        provider.updated_at = utc_now()
+        self._commit_or_conflict(
+            "MODEL_PROVIDER_NAME_CONFLICT", "A provider with this name already exists."
+        )
+        return self._provider_read(provider)
+
+    def set_credential(self, provider_id: str, secret: str) -> CredentialStatusRead:
+        self._require_provider(provider_id)
+        try:
+            self.runtime.credential_store.set(provider_id, secret)
+        except CredentialStoreError as error:
+            raise ApiError(
+                code="CREDENTIAL_STORE_UNAVAILABLE",
+                message="The operating-system credential store is unavailable.",
+                status_code=503,
+            ) from error
+        return CredentialStatusRead(provider_id=provider_id, has_credential=True)
+
+    def delete_credential(self, provider_id: str) -> CredentialStatusRead:
+        self._require_provider(provider_id)
+        try:
+            self.runtime.credential_store.delete(provider_id)
+        except CredentialStoreError as error:
+            raise ApiError(
+                code="CREDENTIAL_STORE_UNAVAILABLE",
+                message="The operating-system credential store is unavailable.",
+                status_code=503,
+            ) from error
+        return CredentialStatusRead(provider_id=provider_id, has_credential=False)
+
+    def list_models(self, provider_id: str | None = None) -> list[ModelRead]:
+        return [self._model_read(item) for item in self.models.list(provider_id)]
+
+    def create_model(self, payload: ModelCreate) -> ModelRead:
+        self._require_provider(payload.provider_id)
+        now = utc_now()
+        capabilities = payload.capabilities
+        model = ModelProfileModel(
+            id=str(uuid4()),
+            provider_id=payload.provider_id,
+            model_key=payload.model_key,
+            display_name=payload.display_name,
+            can_generate=capabilities.text_generation,
+            can_stream=capabilities.streaming,
+            can_embed=capabilities.embeddings,
+            can_tools=capabilities.tools,
+            can_structured_output=capabilities.structured_output,
+            enabled=True,
+            created_at=now,
+            updated_at=now,
+        )
+        self.models.add(model)
+        self._commit_or_conflict("MODEL_KEY_CONFLICT", "This provider already has that model key.")
+        return self._model_read(model)
+
+    def update_model(self, model_id: str, payload: ModelUpdate) -> ModelRead:
+        model = self._require_model(model_id)
+        if "display_name" in payload.model_fields_set:
+            model.display_name = payload.display_name
+        if payload.capabilities is not None:
+            model.can_generate = payload.capabilities.text_generation
+            model.can_stream = payload.capabilities.streaming
+            model.can_embed = payload.capabilities.embeddings
+            model.can_tools = payload.capabilities.tools
+            model.can_structured_output = payload.capabilities.structured_output
+        if "enabled" in payload.model_fields_set and payload.enabled is not None:
+            model.enabled = payload.enabled
+        model.updated_at = utc_now()
+        self.session.commit()
+        return self._model_read(model)
+
+    def get_settings(self) -> ModelSettingsRead:
+        state = self.settings.state()
+        return ModelSettingsRead(
+            default_generation_model_id=state.default_generation_model_id,
+            default_embedding_model_id=state.default_embedding_model_id,
+        )
+
+    def update_settings(self, payload: ModelSettingsUpdate) -> ModelSettingsRead:
+        state = self.settings.state()
+        if "default_generation_model_id" in payload.model_fields_set:
+            if payload.default_generation_model_id is not None:
+                model = self._require_usable_model(payload.default_generation_model_id)
+                self._require_enabled_provider(model.provider_id)
+                if not model.can_generate:
+                    raise ApiError(
+                        code="MODEL_CAPABILITY_REQUIRED",
+                        message="The selected model does not support text generation.",
+                        status_code=409,
+                    )
+            state.default_generation_model_id = payload.default_generation_model_id
+        if "default_embedding_model_id" in payload.model_fields_set:
+            if payload.default_embedding_model_id is not None:
+                model = self._require_usable_model(payload.default_embedding_model_id)
+                self._require_enabled_provider(model.provider_id)
+                if not model.can_embed:
+                    raise ApiError(
+                        code="MODEL_CAPABILITY_REQUIRED",
+                        message="The selected model does not support embeddings.",
+                        status_code=409,
+                    )
+            state.default_embedding_model_id = payload.default_embedding_model_id
+        state.updated_at = utc_now()
+        self.session.commit()
+        return self.get_settings()
+
+    async def test_connectivity(self, provider_id: str) -> ProviderConnectivityRead:
+        provider = self._require_enabled_provider(provider_id)
+        target = self._target_for_provider(provider, model_key="__connectivity__")
+        try:
+            models = await self.runtime.gateway.list_models(target)
+        except ModelGatewayError as error:
+            raise self._api_error(error) from error
+        return ProviderConnectivityRead(
+            provider_id=provider.id,
+            connected=True,
+            discovered_models=models[:100],
+        )
+
+    async def generate(self, payload: GenerationRequest) -> GenerationRead:
+        target = self._target_for_model(payload.model_id, capability="generation")
+        try:
+            return await self.runtime.gateway.generate(
+                target,
+                input_text=payload.input,
+                max_output_tokens=payload.max_output_tokens,
+                temperature=payload.temperature,
+            )
+        except ModelGatewayError as error:
+            raise self._api_error(error) from error
+
+    async def embed(self, model_id: str, inputs: list[str]) -> EmbeddingRead:
+        target = self._target_for_model(model_id, capability="embedding")
+        try:
+            vectors, usage = await self.runtime.gateway.embed(target, inputs=inputs)
+        except ModelGatewayError as error:
+            raise self._api_error(error) from error
+        return EmbeddingRead(vectors=vectors, usage=usage)
+
+    async def stream(self, payload: GenerationRequest) -> AsyncIterator[StreamEvent]:
+        # Once a streaming HTTP response starts, changing its status code is no longer possible.
+        # Therefore stream failures are normalized into explicit error events instead of abruptly
+        # terminating the transport with provider-specific exceptions.
+        try:
+            target = self._target_for_model(payload.model_id, capability="streaming")
+            async for event in self.runtime.gateway.stream(
+                target,
+                input_text=payload.input,
+                max_output_tokens=payload.max_output_tokens,
+                temperature=payload.temperature,
+            ):
+                yield event
+        except ApiError as error:
+            yield StreamEvent(type="error", code=error.code, message=error.message)
+        except ModelGatewayError as error:
+            yield StreamEvent(type="error", code=error.code, message=error.message)
+
+    def _provider_read(self, provider: ModelProviderModel) -> ProviderRead:
+        try:
+            has_credential = self.runtime.credential_store.has(provider.id)
+        except CredentialStoreError as error:
+            raise ApiError(
+                code="CREDENTIAL_STORE_UNAVAILABLE",
+                message="The operating-system credential store is unavailable.",
+                status_code=503,
+            ) from error
+        return ProviderRead(
+            id=provider.id,
+            name=provider.name,
+            provider_type=cast(ProviderType, provider.provider_type),
+            base_url=provider.base_url,
+            timeout_seconds=provider.timeout_seconds,
+            max_retries=provider.max_retries,
+            requires_credential=provider.requires_credential,
+            enabled=provider.enabled,
+            has_credential=has_credential,
+        )
+
+    @staticmethod
+    def _model_read(model: ModelProfileModel) -> ModelRead:
+        return ModelRead(
+            id=model.id,
+            provider_id=model.provider_id,
+            model_key=model.model_key,
+            display_name=model.display_name,
+            capabilities=ModelCapabilities(
+                text_generation=model.can_generate,
+                streaming=model.can_stream,
+                embeddings=model.can_embed,
+                tools=model.can_tools,
+                structured_output=model.can_structured_output,
+            ),
+            enabled=model.enabled,
+        )
+
+    def _target_for_model(self, model_id: str, *, capability: str) -> ProviderTarget:
+        model = self._require_usable_model(model_id)
+        capability_map = {
+            "generation": model.can_generate,
+            "streaming": model.can_stream,
+            "embedding": model.can_embed,
+        }
+        if not capability_map[capability]:
+            raise ApiError(
+                code="MODEL_CAPABILITY_REQUIRED",
+                message=f"The selected model does not support {capability}.",
+                status_code=409,
+            )
+        provider = self._require_enabled_provider(model.provider_id)
+        return self._target_for_provider(provider, model_key=model.model_key)
+
+    def _target_for_provider(
+        self, provider: ModelProviderModel, *, model_key: str
+    ) -> ProviderTarget:
+        credential: str | None = None
+        if provider.requires_credential:
+            try:
+                credential = self.runtime.credential_store.get(provider.id)
+            except CredentialStoreError as error:
+                raise ApiError(
+                    code="CREDENTIAL_STORE_UNAVAILABLE",
+                    message="The operating-system credential store is unavailable.",
+                    status_code=503,
+                ) from error
+            if credential is None:
+                raise ApiError(
+                    code="MODEL_CREDENTIAL_MISSING",
+                    message="This provider requires a credential before it can be used.",
+                    status_code=409,
+                )
+        return ProviderTarget(
+            provider_id=provider.id,
+            provider_type=cast(ProviderType, provider.provider_type),
+            base_url=provider.base_url,
+            timeout_seconds=provider.timeout_seconds,
+            max_retries=provider.max_retries,
+            model_key=model_key,
+            credential=credential,
+        )
+
+    def _require_provider(self, provider_id: str) -> ModelProviderModel:
+        provider = self.providers.get(provider_id)
+        if provider is None:
+            raise ApiError(
+                code="MODEL_PROVIDER_NOT_FOUND",
+                message="Model provider does not exist.",
+                status_code=404,
+            )
+        return provider
+
+    def _require_enabled_provider(self, provider_id: str) -> ModelProviderModel:
+        provider = self._require_provider(provider_id)
+        if not provider.enabled:
+            raise ApiError(
+                code="MODEL_PROVIDER_DISABLED",
+                message="Model provider is disabled.",
+                status_code=409,
+            )
+        return provider
+
+    def _require_model(self, model_id: str) -> ModelProfileModel:
+        model = self.models.get(model_id)
+        if model is None:
+            raise ApiError(
+                code="MODEL_NOT_REGISTERED", message="Model is not registered.", status_code=404
+            )
+        return model
+
+    def _require_usable_model(self, model_id: str) -> ModelProfileModel:
+        model = self._require_model(model_id)
+        if not model.enabled:
+            raise ApiError(code="MODEL_DISABLED", message="Model is disabled.", status_code=409)
+        return model
+
+    def _commit_or_conflict(self, code: str, message: str) -> None:
+        try:
+            self.session.commit()
+        except IntegrityError as error:
+            self.session.rollback()
+            raise ApiError(code=code, message=message, status_code=409) from error
+
+    @staticmethod
+    def _api_error(error: ModelGatewayError) -> ApiError:
+        status_code = 503
+        if error.code == "MODEL_AUTH_FAILED":
+            status_code = 401
+        elif error.code in {"MODEL_NOT_FOUND", "MODEL_INVALID_REQUEST"}:
+            status_code = 400
+        elif error.code == "MODEL_RATE_LIMITED":
+            status_code = 429
+        elif error.code == "MODEL_TIMEOUT":
+            status_code = 504
+        return ApiError(
+            code=error.code,
+            message=error.message,
+            status_code=status_code,
+            details={"provider_status": error.provider_status} if error.provider_status else None,
+        )

@@ -16,7 +16,7 @@ def test_storage_bootstrap_enables_sqlite_safety_pragmas(tmp_path: Path) -> None
         assert status.database_path == str(database_path)
         assert status.journal_mode == "wal"
         assert status.foreign_keys is True
-        assert status.migration_revision == "20260815_0001"
+        assert status.migration_revision == "20260817_0002"
     finally:
         storage.close()
 

@@ -3,7 +3,11 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Annotated
 
-from fastapi import Depends, Request
+from fastapi import Depends, Header, HTTPException, Request
+from nexus_core.config import Settings
+from nexus_core.errors import ApiError
+from nexus_core.model_gateway import ModelGatewayRuntime, ModelService
+from nexus_core.runtime_auth import require_runtime_token
 from nexus_core.storage import StorageRuntime
 from nexus_core.workspace.service import WorkspaceService
 from sqlalchemy.orm import Session
@@ -14,6 +18,37 @@ def get_storage(request: Request) -> StorageRuntime:
     if not isinstance(storage, StorageRuntime):
         raise RuntimeError("storage runtime is not initialized")
     return storage
+
+
+def get_model_runtime(request: Request) -> ModelGatewayRuntime:
+    runtime = getattr(request.app.state, "model_runtime", None)
+    if not isinstance(runtime, ModelGatewayRuntime):
+        raise RuntimeError("model gateway runtime is not initialized")
+    return runtime
+
+
+def require_product_runtime_token(
+    request: Request,
+    supplied_token: Annotated[str | None, Header(alias="X-Nexus-Runtime-Token")] = None,
+) -> None:
+    """Protect product APIs when they run under the Tauri-managed desktop session.
+
+    API-only developer mode can still run without a runtime token. The packaged desktop always
+    injects one, and the Rust bridge attaches it without revealing it to Vue.
+    """
+
+    settings = getattr(request.app.state, "settings", None)
+    if not isinstance(settings, Settings):
+        raise RuntimeError("application settings are not initialized")
+    if settings.runtime_token is not None:
+        try:
+            require_runtime_token(settings, supplied_token)
+        except HTTPException as error:
+            raise ApiError(
+                code="RUNTIME_AUTH_FAILED",
+                message="The desktop runtime token is missing or invalid.",
+                status_code=401,
+            ) from error
 
 
 def get_session(storage: Annotated[StorageRuntime, Depends(get_storage)]) -> Iterator[Session]:
@@ -29,5 +64,13 @@ def get_workspace_service(
     return WorkspaceService(session)
 
 
+def get_model_service(
+    session: Annotated[Session, Depends(get_session)],
+    runtime: Annotated[ModelGatewayRuntime, Depends(get_model_runtime)],
+) -> ModelService:
+    return ModelService(session, runtime)
+
+
 StorageDependency = Annotated[StorageRuntime, Depends(get_storage)]
 WorkspaceServiceDependency = Annotated[WorkspaceService, Depends(get_workspace_service)]
+ModelServiceDependency = Annotated[ModelService, Depends(get_model_service)]

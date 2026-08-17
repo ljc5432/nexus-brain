@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 
 interface LocalApiResponse {
   status: number;
@@ -26,12 +26,12 @@ export class LocalApiError extends Error {
 }
 
 export async function localApiRequest<T>(
-  method: "GET" | "POST" | "PUT" | "PATCH",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   body?: unknown,
 ): Promise<T> {
-  // The Rust side resolves the API's dynamic loopback port. Keeping this bridge in one module
-  // prevents feature stores from knowing runtime ports or depending on permissive browser CORS.
+  // Rust resolves the API's dynamic loopback port and injects the ephemeral runtime token. Vue
+  // never receives that token, and product stores never need CORS or hard-coded local ports.
   const response = await invoke<LocalApiResponse>("local_api_request", {
     request: { method, path, body: body ?? null },
   });
@@ -40,4 +40,19 @@ export async function localApiRequest<T>(
     throw new LocalApiError(response.status, response.body);
   }
   return response.body as T;
+}
+
+export async function localApiStream<T>(
+  path: string,
+  body: unknown,
+  onEvent: (event: T) => void,
+): Promise<void> {
+  // Tauri Channel preserves ordered incremental events. This avoids buffering an entire model
+  // response in Rust before Vue sees the first token.
+  const channel = new Channel<T>();
+  channel.onmessage = onEvent;
+  await invoke<void>("local_api_stream", {
+    request: { method: "POST", path, body },
+    onEvent: channel,
+  });
 }
