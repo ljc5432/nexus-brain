@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Response, status
 from nexus_core.model_gateway.schemas import (
     CredentialStatusRead,
     ModelCreate,
@@ -50,6 +50,15 @@ def update_provider(
     return service.update_provider(provider_id, payload)
 
 
+@router.delete(
+    "/model-providers/{provider_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_provider(provider_id: str, service: ModelServiceDependency) -> Response:
+    service.delete_provider(provider_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.put("/model-providers/{provider_id}/credential", response_model=CredentialStatusRead)
 def set_provider_credential(
     provider_id: str,
@@ -93,6 +102,12 @@ def update_model(
     service: ModelServiceDependency,
 ) -> ModelRead:
     return service.update_model(model_id, payload)
+
+
+@router.delete("/models/{model_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_model(model_id: str, service: ModelServiceDependency) -> Response:
+    service.delete_model(model_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/model-settings", response_model=ModelSettingsRead)

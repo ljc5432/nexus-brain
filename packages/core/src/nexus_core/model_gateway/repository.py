@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from nexus_core.storage.models import (
@@ -25,6 +25,9 @@ class ModelProviderRepository:
     def add(self, provider: ModelProviderModel) -> None:
         self.session.add(provider)
 
+    def delete(self, provider: ModelProviderModel) -> None:
+        self.session.delete(provider)
+
 
 class ModelProfileRepository:
     def __init__(self, session: Session) -> None:
@@ -42,6 +45,17 @@ class ModelProfileRepository:
 
     def add(self, model: ModelProfileModel) -> None:
         self.session.add(model)
+
+    def delete(self, model: ModelProfileModel) -> None:
+        self.session.delete(model)
+
+    def count_for_provider(self, provider_id: str) -> int:
+        statement = (
+            select(func.count())
+            .select_from(ModelProfileModel)
+            .where(ModelProfileModel.provider_id == provider_id)
+        )
+        return int(self.session.scalar(statement) or 0)
 
 
 class ModelSettingsRepository:

@@ -60,3 +60,5 @@ release/
 *.exe
 *.msi
 *.msix
+
+vendor/qdrant/**/.qdrant-initialized

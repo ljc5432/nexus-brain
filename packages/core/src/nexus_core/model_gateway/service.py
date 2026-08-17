@@ -75,7 +75,8 @@ class ModelService:
         )
         self.providers.add(provider)
         self._commit_or_conflict(
-            "MODEL_PROVIDER_NAME_CONFLICT", "A provider with this name already exists."
+            "MODEL_PROVIDER_NAME_CONFLICT",
+            "A provider with this name already exists.",
         )
         return self._provider_read(provider)
 
@@ -103,11 +104,46 @@ class ModelService:
             provider.requires_credential = payload.requires_credential
         if "enabled" in payload.model_fields_set and payload.enabled is not None:
             provider.enabled = payload.enabled
+            if not provider.enabled:
+                self._clear_defaults_for_provider(provider.id)
         provider.updated_at = utc_now()
         self._commit_or_conflict(
-            "MODEL_PROVIDER_NAME_CONFLICT", "A provider with this name already exists."
+            "MODEL_PROVIDER_NAME_CONFLICT",
+            "A provider with this name already exists.",
         )
         return self._provider_read(provider)
+
+    def delete_provider(self, provider_id: str) -> None:
+        provider = self._require_provider(provider_id)
+        if self.models.count_for_provider(provider_id) > 0:
+            raise ApiError(
+                code="MODEL_PROVIDER_HAS_MODELS",
+                message="Remove registered models before deleting this provider.",
+                status_code=409,
+            )
+
+        # Delete the OS credential first. If the later SQLite commit fails, the safe failure mode is
+        # an existing provider that needs its credential configured again, rather than an orphaned
+        # secret that no longer has a visible provider record.
+        try:
+            self.runtime.credential_store.delete(provider_id)
+        except CredentialStoreError as error:
+            raise ApiError(
+                code="CREDENTIAL_STORE_UNAVAILABLE",
+                message="The operating-system credential store is unavailable.",
+                status_code=503,
+            ) from error
+
+        self.providers.delete(provider)
+        try:
+            self.session.commit()
+        except IntegrityError as error:
+            self.session.rollback()
+            raise ApiError(
+                code="MODEL_PROVIDER_DELETE_CONFLICT",
+                message="The provider could not be deleted because it is still referenced.",
+                status_code=409,
+            ) from error
 
     def set_credential(self, provider_id: str, secret: str) -> CredentialStatusRead:
         self._require_provider(provider_id)
@@ -170,9 +206,25 @@ class ModelService:
             model.can_structured_output = payload.capabilities.structured_output
         if "enabled" in payload.model_fields_set and payload.enabled is not None:
             model.enabled = payload.enabled
+        self._clear_invalid_defaults_for_model(model)
         model.updated_at = utc_now()
         self.session.commit()
         return self._model_read(model)
+
+    def delete_model(self, model_id: str) -> None:
+        model = self._require_model(model_id)
+        state = self.settings.state()
+
+        # Defaults and deletion are committed together so the registry can never leave a dangling
+        # application-level model binding behind.
+        if state.default_generation_model_id == model.id:
+            state.default_generation_model_id = None
+        if state.default_embedding_model_id == model.id:
+            state.default_embedding_model_id = None
+        state.updated_at = utc_now()
+
+        self.models.delete(model)
+        self.session.commit()
 
     def get_settings(self) -> ModelSettingsRead:
         state = self.settings.state()
@@ -260,6 +312,43 @@ class ModelService:
         except ModelGatewayError as error:
             yield StreamEvent(type="error", code=error.code, message=error.message)
 
+    def _clear_defaults_for_provider(self, provider_id: str) -> None:
+        state = self.settings.state()
+        changed = False
+
+        generation_id = state.default_generation_model_id
+        if generation_id is not None:
+            generation_model = self.models.get(generation_id)
+            if generation_model is not None and generation_model.provider_id == provider_id:
+                state.default_generation_model_id = None
+                changed = True
+
+        embedding_id = state.default_embedding_model_id
+        if embedding_id is not None:
+            embedding_model = self.models.get(embedding_id)
+            if embedding_model is not None and embedding_model.provider_id == provider_id:
+                state.default_embedding_model_id = None
+                changed = True
+
+        if changed:
+            state.updated_at = utc_now()
+
+    def _clear_invalid_defaults_for_model(self, model: ModelProfileModel) -> None:
+        state = self.settings.state()
+        changed = False
+        if state.default_generation_model_id == model.id and (
+            not model.enabled or not model.can_generate
+        ):
+            state.default_generation_model_id = None
+            changed = True
+        if state.default_embedding_model_id == model.id and (
+            not model.enabled or not model.can_embed
+        ):
+            state.default_embedding_model_id = None
+            changed = True
+        if changed:
+            state.updated_at = utc_now()
+
     def _provider_read(self, provider: ModelProviderModel) -> ProviderRead:
         try:
             has_credential = self.runtime.credential_store.has(provider.id)
@@ -315,7 +404,10 @@ class ModelService:
         return self._target_for_provider(provider, model_key=model.model_key)
 
     def _target_for_provider(
-        self, provider: ModelProviderModel, *, model_key: str
+        self,
+        provider: ModelProviderModel,
+        *,
+        model_key: str,
     ) -> ProviderTarget:
         credential: str | None = None
         if provider.requires_credential:
@@ -367,7 +459,9 @@ class ModelService:
         model = self.models.get(model_id)
         if model is None:
             raise ApiError(
-                code="MODEL_NOT_REGISTERED", message="Model is not registered.", status_code=404
+                code="MODEL_NOT_REGISTERED",
+                message="Model is not registered.",
+                status_code=404,
             )
         return model
 

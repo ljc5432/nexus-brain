@@ -2,7 +2,7 @@
 import { computed, ref, watch } from "vue";
 
 import { useModelStore } from "../stores/models";
-import type { ModelCapabilities, ProviderType } from "../types/model";
+import type { ModelCapabilities, ModelProfile, ProviderType } from "../types/model";
 
 const models = useModelStore();
 
@@ -16,6 +16,15 @@ const testPrompt = ref("Reply with a short confirmation that the model gateway i
 const generationDefault = ref<string | null>(null);
 const embeddingDefault = ref<string | null>(null);
 
+const editProviderName = ref("");
+const editProviderBaseUrl = ref("");
+const editProviderTimeout = ref(60);
+const editProviderRetries = ref(2);
+const editProviderRequiresCredential = ref(true);
+const editProviderEnabled = ref(true);
+const modelDisplayNames = ref<Record<string, string>>({});
+const modelEnabled = ref<Record<string, boolean>>({});
+
 const capabilities = ref<ModelCapabilities>({
   text_generation: true,
   streaming: true,
@@ -25,6 +34,9 @@ const capabilities = ref<ModelCapabilities>({
 });
 
 const selectedProvider = computed(() => models.selectedProvider);
+const canDeleteSelectedProvider = computed(
+  () => Boolean(selectedProvider.value) && models.selectedProviderModels.length === 0,
+);
 
 watch(
   () => models.settings.default_generation_model_id,
@@ -43,13 +55,50 @@ watch(
 );
 
 watch(
-  () => models.selectedProviderId,
-  () => {
+  selectedProvider,
+  (provider) => {
     // Never carry a partially typed credential from one provider to another.
     credential.value = "";
     models.connectionStatus = null;
+    if (!provider) {
+      editProviderName.value = "";
+      editProviderBaseUrl.value = "";
+      editProviderTimeout.value = 60;
+      editProviderRetries.value = 2;
+      editProviderRequiresCredential.value = true;
+      editProviderEnabled.value = true;
+      return;
+    }
+    editProviderName.value = provider.name;
+    editProviderBaseUrl.value = provider.base_url;
+    editProviderTimeout.value = provider.timeout_seconds;
+    editProviderRetries.value = provider.max_retries;
+    editProviderRequiresCredential.value = provider.requires_credential;
+    editProviderEnabled.value = provider.enabled;
   },
+  { immediate: true },
 );
+
+watch(
+  () => models.selectedProviderModels,
+  (items) => {
+    const names: Record<string, string> = {};
+    const enabled: Record<string, boolean> = {};
+    for (const model of items) {
+      names[model.id] = model.display_name ?? model.model_key;
+      enabled[model.id] = model.enabled;
+    }
+    modelDisplayNames.value = names;
+    modelEnabled.value = enabled;
+  },
+  { immediate: true },
+);
+
+
+function selectProviderFromEvent(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value;
+  models.selectProvider(value || null);
+}
 
 function syncProviderDefaults(): void {
   if (providerType.value === "openai") {
@@ -67,6 +116,39 @@ async function addProvider(): Promise<void> {
       requiresCredential: requiresCredential.value,
     });
     providerName.value = "";
+  } catch (reason) {
+    models.error = reason instanceof Error ? reason.message : String(reason);
+  }
+}
+
+async function saveProvider(): Promise<void> {
+  const provider = selectedProvider.value;
+  if (!provider) return;
+  models.error = null;
+  try {
+    await models.updateProvider(provider.id, {
+      name: editProviderName.value,
+      baseUrl: editProviderBaseUrl.value,
+      timeoutSeconds: editProviderTimeout.value,
+      maxRetries: editProviderRetries.value,
+      requiresCredential: editProviderRequiresCredential.value,
+      enabled: editProviderEnabled.value,
+    });
+  } catch (reason) {
+    models.error = reason instanceof Error ? reason.message : String(reason);
+  }
+}
+
+async function deleteProvider(): Promise<void> {
+  const provider = selectedProvider.value;
+  if (!provider || !canDeleteSelectedProvider.value) return;
+  const confirmed = window.confirm(
+    `Remove provider "${provider.name}"? Its stored credential will also be removed.`,
+  );
+  if (!confirmed) return;
+  models.error = null;
+  try {
+    await models.deleteProvider(provider.id);
   } catch (reason) {
     models.error = reason instanceof Error ? reason.message : String(reason);
   }
@@ -116,6 +198,31 @@ async function addModel(): Promise<void> {
   }
 }
 
+async function saveModel(model: ModelProfile): Promise<void> {
+  models.error = null;
+  try {
+    await models.updateModel(model.id, {
+      displayName: modelDisplayNames.value[model.id] ?? model.model_key,
+      enabled: modelEnabled.value[model.id] ?? model.enabled,
+    });
+  } catch (reason) {
+    models.error = reason instanceof Error ? reason.message : String(reason);
+  }
+}
+
+async function deleteModel(model: ModelProfile): Promise<void> {
+  const confirmed = window.confirm(
+    `Remove model "${model.display_name || model.model_key}"? Default bindings that point to it will be cleared.`,
+  );
+  if (!confirmed) return;
+  models.error = null;
+  try {
+    await models.deleteModel(model.id);
+  } catch (reason) {
+    models.error = reason instanceof Error ? reason.message : String(reason);
+  }
+}
+
 async function saveDefaults(): Promise<void> {
   try {
     await models.updateDefaults(generationDefault.value, embeddingDefault.value);
@@ -147,19 +254,40 @@ async function runGeneration(streaming: boolean): Promise<void> {
         </div>
       </div>
 
+      <label v-if="models.providers.length" class="provider-picker">
+        Active provider
+        <select
+          :value="models.selectedProviderId ?? ''"
+          @change="selectProviderFromEvent"
+        >
+          <option v-for="provider in models.providers" :key="provider.id" :value="provider.id">
+            {{ provider.name }}
+          </option>
+        </select>
+      </label>
+
       <button
         v-for="provider in models.providers"
         :key="provider.id"
         type="button"
         class="provider-row"
         :class="{ active: provider.id === models.selectedProviderId }"
-        @click="models.selectedProviderId = provider.id"
+        @click="models.selectProvider(provider.id)"
       >
         <span>{{ provider.name }}</span>
-        <small>{{ provider.has_credential || !provider.requires_credential ? "ready" : "key needed" }}</small>
+        <small>
+          {{
+            !provider.enabled
+              ? "disabled"
+              : provider.has_credential || !provider.requires_credential
+                ? "ready"
+                : "key needed"
+          }}
+        </small>
       </button>
 
       <div class="compact-form">
+        <p class="eyebrow">ADD PROVIDER</p>
         <input v-model="providerName" placeholder="Provider name" maxlength="80" />
         <select v-model="providerType" @change="syncProviderDefaults">
           <option value="openai">OpenAI</option>
@@ -169,7 +297,9 @@ async function runGeneration(streaming: boolean): Promise<void> {
         <label v-if="providerType === 'openai_compatible'" class="check-row">
           <input v-model="requiresCredential" type="checkbox" /> Requires credential
         </label>
-        <button type="button" :disabled="!providerName || !baseUrl" @click="addProvider">Add provider</button>
+        <button type="button" :disabled="!providerName || !baseUrl" @click="addProvider">
+          Add provider
+        </button>
       </div>
     </aside>
 
@@ -187,7 +317,45 @@ async function runGeneration(streaming: boolean): Promise<void> {
             </div>
             <span class="status-badge">{{ selectedProvider.provider_type }}</span>
           </div>
-          <p class="muted">{{ selectedProvider.base_url }}</p>
+
+          <div class="provider-editor-grid">
+            <label>
+              Display name
+              <input v-model="editProviderName" maxlength="80" />
+            </label>
+            <label>
+              Base URL
+              <input v-model="editProviderBaseUrl" />
+            </label>
+            <label>
+              Timeout (seconds)
+              <input v-model.number="editProviderTimeout" type="number" min="5" max="300" />
+            </label>
+            <label>
+              Retries
+              <input v-model.number="editProviderRetries" type="number" min="0" max="5" />
+            </label>
+          </div>
+          <div class="management-actions">
+            <label v-if="selectedProvider.provider_type === 'openai_compatible'" class="check-row">
+              <input v-model="editProviderRequiresCredential" type="checkbox" /> Requires credential
+            </label>
+            <label class="check-row">
+              <input v-model="editProviderEnabled" type="checkbox" /> Enabled
+            </label>
+            <button type="button" @click="saveProvider">Save provider</button>
+            <button
+              type="button"
+              class="danger secondary"
+              :disabled="!canDeleteSelectedProvider"
+              @click="deleteProvider"
+            >
+              Remove provider
+            </button>
+          </div>
+          <p v-if="!canDeleteSelectedProvider" class="muted">
+            Remove all registered models before deleting this provider.
+          </p>
 
           <div v-if="selectedProvider.requires_credential" class="credential-row">
             <input
@@ -207,11 +375,10 @@ async function runGeneration(streaming: boolean): Promise<void> {
             </button>
           </div>
           <p class="muted">
-            Credential: {{ selectedProvider.has_credential ? "stored in OS credential store" : "not stored" }}
+            Credential:
+            {{ selectedProvider.has_credential ? "stored in OS credential store" : "not stored" }}
           </p>
-          <button type="button" class="secondary" @click="testConnection">
-            Test connection
-          </button>
+          <button type="button" class="secondary" @click="testConnection">Test connection</button>
           <p v-if="models.connectionStatus" class="muted">{{ models.connectionStatus }}</p>
         </section>
 
@@ -219,31 +386,57 @@ async function runGeneration(streaming: boolean): Promise<void> {
           <div class="section-heading">
             <div>
               <p class="eyebrow">MODEL REGISTRY</p>
-              <h2>Capabilities</h2>
+              <h2>Models & capabilities</h2>
             </div>
           </div>
           <div class="model-register-row">
             <input v-model="modelKey" placeholder="Provider model ID" />
-            <label class="check-row"><input v-model="capabilities.text_generation" type="checkbox" /> Generate</label>
-            <label class="check-row"><input v-model="capabilities.streaming" type="checkbox" /> Stream</label>
-            <label class="check-row"><input v-model="capabilities.embeddings" type="checkbox" /> Embed</label>
-            <label class="check-row"><input v-model="capabilities.tools" type="checkbox" /> Tools</label>
-            <label class="check-row"><input v-model="capabilities.structured_output" type="checkbox" /> Structured</label>
+            <label class="check-row">
+              <input v-model="capabilities.text_generation" type="checkbox" /> Generate
+            </label>
+            <label class="check-row">
+              <input v-model="capabilities.streaming" type="checkbox" /> Stream
+            </label>
+            <label class="check-row">
+              <input v-model="capabilities.embeddings" type="checkbox" /> Embed
+            </label>
+            <label class="check-row">
+              <input v-model="capabilities.tools" type="checkbox" /> Tools
+            </label>
+            <label class="check-row">
+              <input v-model="capabilities.structured_output" type="checkbox" /> Structured
+            </label>
             <button type="button" :disabled="!modelKey" @click="addModel">Register model</button>
           </div>
+
           <div v-for="model in models.selectedProviderModels" :key="model.id" class="model-row">
-            <div>
-              <strong>{{ model.display_name || model.model_key }}</strong>
-              <small>{{ model.model_key }}</small>
+            <div class="model-editor-main">
+              <label>
+                Display name
+                <input v-model="modelDisplayNames[model.id]" maxlength="200" />
+              </label>
+              <small>Provider model ID: {{ model.model_key }}</small>
+              <small>
+                {{
+                  [
+                    model.capabilities.text_generation ? "gen" : "",
+                    model.capabilities.streaming ? "stream" : "",
+                    model.capabilities.embeddings ? "embed" : "",
+                    model.capabilities.tools ? "tools" : "",
+                    model.capabilities.structured_output ? "structured" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || "no capabilities"
+                }}
+              </small>
             </div>
-            <span>
-              {{ [
-                model.capabilities.text_generation ? "gen" : "",
-                model.capabilities.streaming ? "stream" : "",
-                model.capabilities.embeddings ? "embed" : "",
-                model.capabilities.tools ? "tools" : "",
-              ].filter(Boolean).join(" · ") || "no capabilities" }}
-            </span>
+            <div class="model-management-actions">
+              <label class="check-row">
+                <input v-model="modelEnabled[model.id]" type="checkbox" /> Enabled
+              </label>
+              <button type="button" class="secondary" @click="saveModel(model)">Save</button>
+              <button type="button" class="danger secondary" @click="deleteModel(model)">Remove</button>
+            </div>
           </div>
         </section>
 

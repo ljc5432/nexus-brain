@@ -339,3 +339,87 @@ pre { max-height: 240px; overflow: auto; white-space: pre-wrap; word-break: brea
     flex-direction: column;
   }
 }
+
+/* S3 closure: provider/model management ----------------------------------- */
+.provider-picker,
+.provider-editor-grid label,
+.model-editor-main label {
+  display: grid;
+  gap: 6px;
+}
+
+.provider-picker {
+  margin-bottom: 12px;
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.provider-picker select,
+.provider-editor-grid input,
+.model-editor-main input {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.provider-editor-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) minmax(130px, 1fr) minmax(100px, 1fr);
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.management-actions,
+.model-management-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.management-actions {
+  margin-bottom: 12px;
+}
+
+.model-editor-main {
+  flex: 1 1 360px;
+  min-width: 0;
+}
+
+.model-editor-main small + small {
+  margin-top: 4px;
+}
+
+.model-management-actions {
+  justify-content: flex-end;
+}
+
+button.danger {
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+}
+
+button.danger:not(:disabled):hover {
+  background: rgba(127, 29, 29, 0.22);
+}
+
+@media (max-width: 1100px) {
+  .provider-editor-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 700px) {
+  .provider-editor-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .model-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .model-management-actions {
+    justify-content: flex-start;
+  }
+}

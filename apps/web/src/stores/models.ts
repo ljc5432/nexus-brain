@@ -15,6 +15,21 @@ import type {
   ProviderType,
 } from "../types/model";
 
+interface ProviderPatch {
+  name?: string;
+  baseUrl?: string;
+  timeoutSeconds?: number;
+  maxRetries?: number;
+  requiresCredential?: boolean;
+  enabled?: boolean;
+}
+
+interface ModelPatch {
+  displayName?: string | null;
+  capabilities?: ModelCapabilities;
+  enabled?: boolean;
+}
+
 export const useModelStore = defineStore("models", () => {
   const providers = ref<ModelProvider[]>([]);
   const models = ref<ModelProfile[]>([]);
@@ -35,11 +50,24 @@ export const useModelStore = defineStore("models", () => {
   const selectedProviderModels = computed(() =>
     models.value.filter((item) => item.provider_id === selectedProviderId.value),
   );
+  const enabledProviderIds = computed(
+    () => new Set(providers.value.filter((item) => item.enabled).map((item) => item.id)),
+  );
   const generationModels = computed(() =>
-    models.value.filter((item) => item.enabled && item.capabilities.text_generation),
+    models.value.filter(
+      (item) =>
+        item.enabled &&
+        enabledProviderIds.value.has(item.provider_id) &&
+        item.capabilities.text_generation,
+    ),
   );
   const embeddingModels = computed(() =>
-    models.value.filter((item) => item.enabled && item.capabilities.embeddings),
+    models.value.filter(
+      (item) =>
+        item.enabled &&
+        enabledProviderIds.value.has(item.provider_id) &&
+        item.capabilities.embeddings,
+    ),
   );
 
   async function initialize(force = false): Promise<void> {
@@ -55,7 +83,10 @@ export const useModelStore = defineStore("models", () => {
       providers.value = providerList.items;
       models.value = modelList.items;
       settings.value = modelSettings;
-      if (!selectedProviderId.value || !providers.value.some((item) => item.id === selectedProviderId.value)) {
+      if (
+        !selectedProviderId.value ||
+        !providers.value.some((item) => item.id === selectedProviderId.value)
+      ) {
         selectedProviderId.value = providers.value[0]?.id ?? null;
       }
       initialized = true;
@@ -63,6 +94,13 @@ export const useModelStore = defineStore("models", () => {
       error.value = reason instanceof Error ? reason.message : String(reason);
     } finally {
       loading.value = false;
+    }
+  }
+
+  function selectProvider(providerId: string | null): void {
+    if (providerId === null || providers.value.some((item) => item.id === providerId)) {
+      selectedProviderId.value = providerId;
+      connectionStatus.value = null;
     }
   }
 
@@ -79,8 +117,35 @@ export const useModelStore = defineStore("models", () => {
       requires_credential: payload.requiresCredential,
     });
     providers.value = [...providers.value, provider];
-    selectedProviderId.value = provider.id;
+    selectProvider(provider.id);
     return provider;
+  }
+
+  async function updateProvider(providerId: string, patch: ProviderPatch): Promise<void> {
+    const payload: Record<string, unknown> = {};
+    if (patch.name !== undefined) payload.name = patch.name;
+    if (patch.baseUrl !== undefined) payload.base_url = patch.baseUrl;
+    if (patch.timeoutSeconds !== undefined) payload.timeout_seconds = patch.timeoutSeconds;
+    if (patch.maxRetries !== undefined) payload.max_retries = patch.maxRetries;
+    if (patch.requiresCredential !== undefined) {
+      payload.requires_credential = patch.requiresCredential;
+    }
+    if (patch.enabled !== undefined) payload.enabled = patch.enabled;
+
+    const provider = await localApiRequest<ModelProvider>(
+      "PATCH",
+      `/api/v1/model-providers/${providerId}`,
+      payload,
+    );
+    providers.value = providers.value.map((item) => (item.id === providerId ? provider : item));
+  }
+
+  async function deleteProvider(providerId: string): Promise<void> {
+    await localApiRequest<null>("DELETE", `/api/v1/model-providers/${providerId}`);
+    providers.value = providers.value.filter((item) => item.id !== providerId);
+    if (selectedProviderId.value === providerId) {
+      selectProvider(providers.value[0]?.id ?? null);
+    }
   }
 
   async function setCredential(providerId: string, apiKey: string): Promise<void> {
@@ -126,6 +191,27 @@ export const useModelStore = defineStore("models", () => {
       capabilities,
     });
     models.value = [...models.value, model];
+  }
+
+  async function updateModel(modelId: string, patch: ModelPatch): Promise<void> {
+    const payload: Record<string, unknown> = {};
+    if (patch.displayName !== undefined) payload.display_name = patch.displayName;
+    if (patch.capabilities !== undefined) payload.capabilities = patch.capabilities;
+    if (patch.enabled !== undefined) payload.enabled = patch.enabled;
+
+    const model = await localApiRequest<ModelProfile>("PATCH", `/api/v1/models/${modelId}`, payload);
+    models.value = models.value.map((item) => (item.id === modelId ? model : item));
+  }
+
+  async function deleteModel(modelId: string): Promise<void> {
+    await localApiRequest<null>("DELETE", `/api/v1/models/${modelId}`);
+    models.value = models.value.filter((item) => item.id !== modelId);
+    if (settings.value.default_generation_model_id === modelId) {
+      settings.value.default_generation_model_id = null;
+    }
+    if (settings.value.default_embedding_model_id === modelId) {
+      settings.value.default_embedding_model_id = null;
+    }
   }
 
   async function updateDefaults(
@@ -176,11 +262,16 @@ export const useModelStore = defineStore("models", () => {
     loading,
     error,
     initialize,
+    selectProvider,
     createProvider,
+    updateProvider,
+    deleteProvider,
     setCredential,
     deleteCredential,
     testConnection,
     registerModel,
+    updateModel,
+    deleteModel,
     updateDefaults,
     generate,
     streamGenerate,
