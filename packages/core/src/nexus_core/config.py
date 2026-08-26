@@ -3,8 +3,9 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from nexus_core.paths import AppPaths
@@ -38,6 +39,31 @@ class Settings(BaseSettings):
     data_dir: Path | None = None
     log_level: LogLevel = "INFO"
     runtime_token: SecretStr | None = None
+    qdrant_url: str | None = None
+    ingestion_poll_interval_seconds: float = Field(default=0.75, ge=0.1, le=10.0)
+    max_upload_bytes: int = Field(default=20 * 1024 * 1024, ge=1_048_576, le=104_857_600)
+    chunk_size_chars: int = Field(default=1800, ge=200, le=20_000)
+    chunk_overlap_chars: int = Field(default=200, ge=0, le=5_000)
+    embedding_batch_size: int = Field(default=32, ge=1, le=256)
+
+    @field_validator("qdrant_url")
+    @classmethod
+    def validate_qdrant_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip().rstrip("/")
+        parts = urlsplit(cleaned)
+        if parts.scheme != "http" or parts.hostname not in {"localhost", "127.0.0.1", "::1"}:
+            raise ValueError("qdrant_url must be a loopback HTTP URL")
+        if parts.username or parts.password or parts.query or parts.fragment:
+            raise ValueError("qdrant_url must not contain credentials, query, or fragment")
+        return cleaned
+
+    @model_validator(mode="after")
+    def validate_chunking(self) -> Settings:
+        if self.chunk_overlap_chars >= self.chunk_size_chars:
+            raise ValueError("chunk_overlap_chars must be smaller than chunk_size_chars")
+        return self
 
     def app_paths(self) -> AppPaths:
         return AppPaths.resolve(self.data_dir)

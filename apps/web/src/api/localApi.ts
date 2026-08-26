@@ -56,3 +56,24 @@ export async function localApiStream<T>(
     onEvent: channel,
   });
 }
+
+export async function localApiUpload<T>(
+  path: string,
+  workspaceId: string,
+  file: File,
+): Promise<T> {
+  const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+  const response = await invoke<LocalApiResponse>("local_api_upload", {
+    request: {
+      path,
+      workspaceId,
+      filename: file.name,
+      mediaType: file.type || null,
+      bytes,
+    },
+  });
+  if (response.status < 200 || response.status >= 300) {
+    throw new LocalApiError(response.status, response.body);
+  }
+  return response.body as T;
+}

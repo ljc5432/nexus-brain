@@ -115,6 +115,30 @@ def test_provider_credential_model_and_generation_flow(tmp_path: Path) -> None:
     assert credential.encode() not in database_bytes
 
 
+def test_provider_credential_trims_surrounding_whitespace(tmp_path: Path) -> None:
+    credential = "test-" + uuid4().hex
+    store = MemoryCredentialStore()
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"data": []}))
+
+    with create_test_client(tmp_path, transport, store) as client:
+        provider = client.post(
+            "/api/v1/model-providers",
+            json={
+                "name": "Whitespace Credential",
+                "provider_type": "openai_compatible",
+                "base_url": "https://models.example/v1",
+                "requires_credential": True,
+            },
+        ).json()
+        response = client.put(
+            f"/api/v1/model-providers/{provider['id']}/credential",
+            json={"api_key": f"  {credential}\n"},
+        )
+
+    assert response.status_code == 200
+    assert store.get(provider["id"]) == credential
+
+
 def test_model_gateway_stream_returns_normalized_ndjson(tmp_path: Path) -> None:
     chat_stream = "\n".join(
         [

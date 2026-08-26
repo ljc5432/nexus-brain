@@ -147,8 +147,17 @@ class ModelService:
 
     def set_credential(self, provider_id: str, secret: str) -> CredentialStatusRead:
         self._require_provider(provider_id)
+        # API keys are often pasted from a browser or password manager. Trim surrounding
+        # whitespace so an accidental newline is not persisted as part of the Bearer token.
+        normalized_secret = secret.strip()
+        if not normalized_secret:
+            raise ApiError(
+                code="MODEL_CREDENTIAL_INVALID",
+                message="The provider credential cannot be blank.",
+                status_code=422,
+            )
         try:
-            self.runtime.credential_store.set(provider_id, secret)
+            self.runtime.credential_store.set(provider_id, normalized_secret)
         except CredentialStoreError as error:
             raise ApiError(
                 code="CREDENTIAL_STORE_UNAVAILABLE",
@@ -483,15 +492,21 @@ class ModelService:
         status_code = 503
         if error.code == "MODEL_AUTH_FAILED":
             status_code = 401
+        elif error.code == "MODEL_PAYMENT_REQUIRED":
+            status_code = 402
         elif error.code in {"MODEL_NOT_FOUND", "MODEL_INVALID_REQUEST"}:
             status_code = 400
         elif error.code == "MODEL_RATE_LIMITED":
             status_code = 429
         elif error.code == "MODEL_TIMEOUT":
             status_code = 504
+
+        details: dict[str, object] = {"retryable": error.retryable}
+        if error.provider_status is not None:
+            details["provider_status"] = error.provider_status
         return ApiError(
             code=error.code,
             message=error.message,
             status_code=status_code,
-            details={"provider_status": error.provider_status} if error.provider_status else None,
+            details=details,
         )

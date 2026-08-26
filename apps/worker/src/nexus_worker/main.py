@@ -4,15 +4,20 @@ import asyncio
 import platform
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Request, Response, status
 from nexus_core.config import Settings, get_settings
 from nexus_core.errors import install_exception_handlers
 from nexus_core.http_middleware import RequestContextMiddleware
+from nexus_core.knowledge.processor import IngestionProcessor, ProcessorConfig
+from nexus_core.knowledge.vector_index import QdrantVectorIndex
 from nexus_core.logging import configure_logging
+from nexus_core.model_gateway import ModelGatewayRuntime
 from nexus_core.runtime_auth import require_runtime_token, runtime_token_header
+from nexus_core.storage import StorageRuntime
 
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.4.0"
 ShutdownCallback = Callable[[], None]
 
 
@@ -21,11 +26,12 @@ def create_worker_app(
     *,
     shutdown_callback: ShutdownCallback | None = None,
 ) -> FastAPI:
-    """Create the S1 worker lifecycle shell.
+    """Create the durable S4 ingestion worker.
 
-    The worker is intentionally a separate process now, before durable jobs exist. S2/S4 will
-    attach the SQLite-backed durable queue to this process. Keeping lifecycle and persistence
-    separate avoids introducing a temporary queue that would immediately be replaced.
+    When ``qdrant_url`` is absent (for example isolated lifecycle unit tests), the worker still
+    exposes its S1 health shell but does not start the ingestion loop. Desktop runtime always
+    injects
+    the loopback Qdrant URL before launching the worker.
     """
 
     resolved = settings or get_settings()
@@ -35,8 +41,9 @@ def create_worker_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         paths = resolved.app_paths()
         paths.ensure()
-        app.state.ready = True
+        app.state.ready = False
         app.state.heartbeat = asyncio.get_running_loop().time()
+        app.state.ingestion_enabled = resolved.qdrant_url is not None
 
         async def heartbeat() -> None:
             while True:
@@ -44,12 +51,58 @@ def create_worker_app(
                 await asyncio.sleep(1.0)
 
         heartbeat_task = asyncio.create_task(heartbeat(), name="worker-heartbeat")
+        ingestion_task: asyncio.Task[None] | None = None
+        storage: StorageRuntime | None = None
+        model_runtime: ModelGatewayRuntime | None = None
+        vector_index: QdrantVectorIndex | None = None
+
+        if resolved.qdrant_url is not None:
+            storage = StorageRuntime(paths.database_dir / "nexus-brain.db")
+            storage.initialize()
+            model_runtime = ModelGatewayRuntime()
+            vector_index = QdrantVectorIndex(resolved.qdrant_url)
+            if not await vector_index.ready():
+                raise RuntimeError("Qdrant is not ready for the ingestion worker")
+
+            processor = IngestionProcessor(
+                storage=storage,
+                files_root=paths.files_dir,
+                model_runtime=model_runtime,
+                vector_index=vector_index,
+                config=ProcessorConfig(
+                    chunk_size_chars=resolved.chunk_size_chars,
+                    chunk_overlap_chars=resolved.chunk_overlap_chars,
+                    embedding_batch_size=resolved.embedding_batch_size,
+                    max_upload_bytes=resolved.max_upload_bytes,
+                ),
+            )
+            processor.recover_interrupted_jobs()
+            worker_id = f"worker-{uuid4()}"
+
+            async def consume_jobs() -> None:
+                while True:
+                    processed = await processor.run_once(worker_id=worker_id)
+                    if not processed:
+                        await asyncio.sleep(resolved.ingestion_poll_interval_seconds)
+
+            ingestion_task = asyncio.create_task(consume_jobs(), name="ingestion-consumer")
+
+        app.state.ready = True
         try:
             yield
         finally:
             app.state.ready = False
+            if ingestion_task is not None:
+                ingestion_task.cancel()
+                await asyncio.gather(ingestion_task, return_exceptions=True)
             heartbeat_task.cancel()
             await asyncio.gather(heartbeat_task, return_exceptions=True)
+            if vector_index is not None:
+                await vector_index.close()
+            if model_runtime is not None:
+                await model_runtime.close()
+            if storage is not None:
+                storage.close()
 
     app = FastAPI(
         title="Nexus-Brain Worker",
@@ -74,6 +127,7 @@ def create_worker_app(
             "status": "ready" if ready else "starting",
             "service": "worker",
             "ready": ready,
+            "ingestion_enabled": bool(getattr(request.app.state, "ingestion_enabled", False)),
         }
 
     @app.get("/version", tags=["runtime"])

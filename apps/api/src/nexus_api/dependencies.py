@@ -6,6 +6,7 @@ from typing import Annotated
 from fastapi import Depends, Header, HTTPException, Request
 from nexus_core.config import Settings
 from nexus_core.errors import ApiError
+from nexus_core.knowledge.service import KnowledgeService
 from nexus_core.model_gateway import ModelGatewayRuntime, ModelService
 from nexus_core.runtime_auth import require_runtime_token
 from nexus_core.storage import StorageRuntime
@@ -64,6 +65,21 @@ def get_workspace_service(
     return WorkspaceService(session)
 
 
+def get_knowledge_service(
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+) -> KnowledgeService:
+    settings = getattr(request.app.state, "settings", None)
+    if not isinstance(settings, Settings):
+        raise RuntimeError("application settings are not initialized")
+    paths = settings.app_paths()
+    return KnowledgeService(
+        session,
+        files_root=paths.files_dir,
+        max_upload_bytes=settings.max_upload_bytes,
+    )
+
+
 def get_model_service(
     session: Annotated[Session, Depends(get_session)],
     runtime: Annotated[ModelGatewayRuntime, Depends(get_model_runtime)],
@@ -74,3 +90,4 @@ def get_model_service(
 StorageDependency = Annotated[StorageRuntime, Depends(get_storage)]
 WorkspaceServiceDependency = Annotated[WorkspaceService, Depends(get_workspace_service)]
 ModelServiceDependency = Annotated[ModelService, Depends(get_model_service)]
+KnowledgeServiceDependency = Annotated[KnowledgeService, Depends(get_knowledge_service)]

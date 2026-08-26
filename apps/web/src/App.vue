@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
+import KnowledgePanel from "./components/KnowledgePanel.vue";
 import ModelSettingsPanel from "./components/ModelSettingsPanel.vue";
 import ServiceCard from "./components/ServiceCard.vue";
 import WorkspacePanel from "./components/WorkspacePanel.vue";
 import WorkspaceSidebar from "./components/WorkspaceSidebar.vue";
+import { useKnowledgeStore } from "./stores/knowledge";
 import { useModelStore } from "./stores/models";
 import { useRuntimeStore } from "./stores/runtime";
 import { useWorkspaceStore } from "./stores/workspaces";
@@ -12,7 +14,8 @@ import { useWorkspaceStore } from "./stores/workspaces";
 const runtime = useRuntimeStore();
 const workspaces = useWorkspaceStore();
 const models = useModelStore();
-const activeView = ref<"workspace" | "models">("workspace");
+const knowledge = useKnowledgeStore();
+const activeView = ref<"workspace" | "knowledge" | "models">("workspace");
 
 const services = computed(() => {
   if (!runtime.snapshot) return [];
@@ -21,6 +24,7 @@ const services = computed(() => {
 
 async function initializeProductState(): Promise<void> {
   await Promise.all([workspaces.initialize(), models.initialize()]);
+  await knowledge.initialize(workspaces.context.workspace_id);
 }
 
 watch(
@@ -30,12 +34,22 @@ watch(
   },
 );
 
+watch(
+  () => workspaces.context.workspace_id,
+  (workspaceId, previous) => {
+    if (runtime.ready && workspaceId !== previous) void knowledge.initialize(workspaceId);
+  },
+);
+
 onMounted(() => {
   runtime.startPolling();
   if (runtime.ready) void initializeProductState();
 });
 
-onBeforeUnmount(() => runtime.stopPolling());
+onBeforeUnmount(() => {
+  runtime.stopPolling();
+  knowledge.stopPolling();
+});
 
 async function createWorkspace(name: string, description: string | null): Promise<void> {
   try {
@@ -66,13 +80,16 @@ async function archiveWorkspace(workspaceId: string): Promise<void> {
   <main class="app-shell">
     <header class="topbar">
       <div>
-        <p class="eyebrow">NEXUS-BRAIN 2.0 · S3</p>
+        <p class="eyebrow">NEXUS-BRAIN 2.0 · S4</p>
         <strong>Knowledge → Reasoning → Action → Evaluation</strong>
       </div>
       <div class="topbar-actions">
         <nav class="view-tabs" aria-label="Primary views">
           <button type="button" :class="{ active: activeView === 'workspace' }" @click="activeView = 'workspace'">
             Workspace
+          </button>
+          <button type="button" :class="{ active: activeView === 'knowledge' }" @click="activeView = 'knowledge'">
+            Knowledge
           </button>
           <button type="button" :class="{ active: activeView === 'models' }" @click="activeView = 'models'">
             Models
@@ -106,10 +123,17 @@ async function archiveWorkspace(workspaceId: string): Promise<void> {
       />
     </div>
 
+    <KnowledgePanel
+      v-else-if="runtime.insideDesktop && activeView === 'knowledge'"
+      :workspace-name="workspaces.activeWorkspace?.name ?? null"
+      :has-workspace="Boolean(workspaces.context.workspace_id)"
+      :has-embedding-model="models.embeddingModels.length > 0 && Boolean(models.settings.default_embedding_model_id)"
+    />
+
     <ModelSettingsPanel v-else-if="runtime.insideDesktop" />
 
-    <p v-if="workspaces.error || models.error" class="error global-error">
-      {{ workspaces.error || models.error }}
+    <p v-if="workspaces.error || models.error || knowledge.error" class="error global-error">
+      {{ workspaces.error || models.error || knowledge.error }}
     </p>
     <p v-if="runtime.error || runtime.snapshot?.last_error" class="error global-error">
       {{ runtime.error || runtime.snapshot?.last_error }}

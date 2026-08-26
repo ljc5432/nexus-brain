@@ -15,12 +15,13 @@ from nexus_core.runtime_auth import require_runtime_token, runtime_token_header
 from nexus_core.storage import StorageRuntime
 
 from nexus_api.dependencies import require_product_runtime_token
+from nexus_api.routes.knowledge import router as knowledge_router
 from nexus_api.routes.model_gateway import router as model_gateway_router
 from nexus_api.routes.models import router as models_router
 from nexus_api.routes.storage import router as storage_router
 from nexus_api.routes.workspaces import router as workspace_router
 
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.4.0"
 ShutdownCallback = Callable[[], None]
 
 
@@ -31,7 +32,7 @@ def create_app(
     credential_store: CredentialStore | None = None,
     model_http_client: httpx.AsyncClient | None = None,
 ) -> FastAPI:
-    """Create the FastAPI sidecar with S3 model gateway infrastructure.
+    """Create the FastAPI sidecar with S4 knowledge-ingestion infrastructure.
 
     Provider configuration is persistent SQLite business state, while API secrets are kept in the
     operating-system credential store. The injected client/store hooks keep tests deterministic and
@@ -84,6 +85,7 @@ def create_app(
     app.include_router(workspace_router, dependencies=product_dependencies)
     app.include_router(models_router, dependencies=product_dependencies)
     app.include_router(model_gateway_router, dependencies=product_dependencies)
+    app.include_router(knowledge_router, dependencies=product_dependencies)
 
     @app.get("/health/live", tags=["runtime"])
     async def health_live() -> dict[str, str]:
@@ -127,7 +129,7 @@ def create_app(
 
     @app.get("/foundation", tags=["foundation"])
     async def foundation() -> dict[str, str]:
-        return {"status": "ok", "profile": resolved.profile, "stage": "S3"}
+        return {"status": "ok", "profile": resolved.profile, "stage": "S4"}
 
     return app
 

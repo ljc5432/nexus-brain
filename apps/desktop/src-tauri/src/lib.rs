@@ -1,6 +1,9 @@
 mod commands;
 mod runtime;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
 use runtime::RuntimeSupervisor;
 use tauri::{Manager, RunEvent};
 
@@ -42,16 +45,36 @@ pub fn run() {
             commands::complete_first_run,
             commands::local_api_request,
             commands::local_api_stream,
+            commands::local_api_upload,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Nexus-Brain");
 
-    app.run(|app_handle, event| {
-        if matches!(event, RunEvent::Exit) {
-            // The normal application exit path waits for children to terminate, preventing the
-            // common desktop-sidecar problem where Python/Qdrant processes survive the window.
-            let supervisor = app_handle.state::<RuntimeSupervisor>();
-            tauri::async_runtime::block_on(supervisor.stop_all());
+    // ExitRequested fires while the async runtime is still alive. Prevent the first exit request,
+    // stop every managed child, then request exit again. Waiting until RunEvent::Exit is too late:
+    // the event loop is already tearing down and sidecars can survive with Qdrant WAL locks open.
+    let shutdown_started = Arc::new(AtomicBool::new(false));
+    app.run(move |app_handle, event| match event {
+        RunEvent::ExitRequested { code, api, .. } => {
+            if !shutdown_started.swap(true, Ordering::SeqCst) {
+                api.prevent_exit();
+                let handle = app_handle.clone();
+                let exit_code = code.unwrap_or(0);
+                tauri::async_runtime::spawn(async move {
+                    let supervisor = handle.state::<RuntimeSupervisor>();
+                    supervisor.stop_all().await;
+                    handle.exit(exit_code);
+                });
+            }
         }
+        RunEvent::Exit => {
+            // Fallback for exit paths that bypassed ExitRequested. This is intentionally
+            // synchronous because there is no later lifecycle event available for cleanup.
+            if !shutdown_started.swap(true, Ordering::SeqCst) {
+                let supervisor = app_handle.state::<RuntimeSupervisor>();
+                tauri::async_runtime::block_on(supervisor.stop_all());
+            }
+        }
+        _ => {}
     });
 }

@@ -1,0 +1,10 @@
+﻿Nexus-Brain Knowledge Ingestion Test
+
+Nexus-Brain is a local-first AI knowledge and action workspace.
+
+This document is used to verify parsing, chunking, embedding and vector indexing.
+
+Knowledge ingestion should store document metadata in SQLite,
+generate deterministic chunks,
+create embeddings through the Model Gateway,
+and index vectors into Qdrant.

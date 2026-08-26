@@ -18,6 +18,15 @@ def error_for_status(status_code: int) -> ModelGatewayError:
             message="The model provider rejected the configured credential.",
             provider_status=status_code,
         )
+    if status_code == 402:
+        return ModelGatewayError(
+            code="MODEL_PAYMENT_REQUIRED",
+            message=(
+                "The model provider requires additional balance or billing credit "
+                "before this request can run."
+            ),
+            provider_status=status_code,
+        )
     if status_code == 404:
         return ModelGatewayError(
             code="MODEL_NOT_FOUND",

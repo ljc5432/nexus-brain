@@ -30,9 +30,9 @@ call :step "Qdrant version" "%QDRANT%" --version || exit /b 1
 
 echo.
 echo ==========================
-echo G3 AUTOMATED CHECKS PASS
+echo G4 AUTOMATED CHECKS PASS
 echo ==========================
-echo Manual gate: verify provider/model persistence, secure credentials, generation/streaming, Workspace regression, and child-process cleanup.
+echo Manual gate: verify durable document ingestion, vector indexing, retry/resume, deletion cleanup, persistence, and child-process cleanup.
 exit /b 0
 
 :step

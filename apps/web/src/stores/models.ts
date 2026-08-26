@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 
-import { localApiRequest, localApiStream } from "../api/localApi";
+import { LocalApiError, localApiRequest, localApiStream } from "../api/localApi";
 import type {
   GenerationResponse,
   ModelCapabilities,
@@ -28,6 +28,24 @@ interface ModelPatch {
   displayName?: string | null;
   capabilities?: ModelCapabilities;
   enabled?: boolean;
+}
+
+function describeConnectionError(reason: unknown): string {
+  if (!(reason instanceof LocalApiError)) {
+    return reason instanceof Error ? reason.message : String(reason);
+  }
+
+  const context = [reason.code, `HTTP ${reason.status}`].filter(Boolean).join(" · ");
+  if (reason.code === "MODEL_AUTH_FAILED") {
+    return `${context}: Authentication failed. Check the API key and make sure its provider/region matches the configured Base URL.`;
+  }
+  if (reason.code === "MODEL_RATE_LIMITED") {
+    return `${context}: The provider rate-limited the connectivity check. Try again shortly.`;
+  }
+  if (reason.code === "MODEL_TIMEOUT" || reason.code === "MODEL_UNAVAILABLE") {
+    return `${context}: The provider could not be reached. Check the Base URL, network, and provider status.`;
+  }
+  return context ? `${context}: ${reason.message}` : reason.message;
 }
 
 export const useModelStore = defineStore("models", () => {
@@ -174,7 +192,7 @@ export const useModelStore = defineStore("models", () => {
       );
       connectionStatus.value = `Connected · ${result.discovered_models.length} model(s) discovered`;
     } catch (reason) {
-      connectionStatus.value = reason instanceof Error ? reason.message : String(reason);
+      connectionStatus.value = describeConnectionError(reason);
       throw reason;
     }
   }

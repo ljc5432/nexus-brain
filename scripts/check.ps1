@@ -30,5 +30,5 @@ Invoke-Step "desktop cargo tests" { corepack pnpm --dir apps/desktop run test }
 Invoke-Step "Qdrant version" { & $Qdrant --version }
 
 Write-Host ""
-Write-Host "G3 AUTOMATED CHECKS PASS" -ForegroundColor Green
-Write-Host "Manual gate remains: configure a provider/model, verify generation + incremental streaming, restart, confirm persistence/secrets + child-process cleanup."
+Write-Host "G4 AUTOMATED CHECKS PASS" -ForegroundColor Green
+Write-Host "Manual gate remains: upload TXT/MD/PDF, verify durable ingestion, Qdrant indexing, retry/resume, deletion cleanup, restart persistence, and child-process cleanup."

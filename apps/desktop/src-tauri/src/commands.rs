@@ -2,7 +2,9 @@ use serde_json::Value;
 use tauri::ipc::Channel;
 use tauri::State;
 
-use crate::runtime::model::{LocalApiRequest, LocalApiResponse, RuntimeLogLine, RuntimeSnapshot};
+use crate::runtime::model::{
+    LocalApiRequest, LocalApiResponse, LocalApiUploadRequest, RuntimeLogLine, RuntimeSnapshot,
+};
 use crate::runtime::RuntimeSupervisor;
 
 #[tauri::command]
@@ -50,4 +52,12 @@ pub async fn local_api_stream(
     // A Channel carries normalized NDJSON model events incrementally to Vue. Keeping provider SSE
     // behind FastAPI means the desktop bridge never needs vendor-specific stream parsing.
     supervisor.api_stream(request, on_event).await
+}
+
+#[tauri::command]
+pub async fn local_api_upload(
+    supervisor: State<'_, RuntimeSupervisor>,
+    request: LocalApiUploadRequest,
+) -> Result<LocalApiResponse, String> {
+    supervisor.api_upload(request).await
 }
