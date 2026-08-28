@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 
+import { useKnowledgeStore } from "../stores/knowledge";
 import type {
   DocumentElement,
   DocumentInspector,
   ElementKind,
   QualityWarning,
+  RetrievalResponse,
 } from "../types/knowledge";
 
 const props = defineProps<{
@@ -13,21 +15,52 @@ const props = defineProps<{
   loading: boolean;
   inspector: DocumentInspector | null;
   error: string | null;
+  initialTab?: "overview" | "structure" | "chunks" | "quality" | "retrieval";
+  focusChunkIndex?: number | null;
 }>();
 
 const emit = defineEmits<{
   close: [];
 }>();
 
-const tabs = ["overview", "structure", "chunks", "quality"] as const;
+const knowledge = useKnowledgeStore();
+const retrievalQuery = ref("");
+const retrievalLoading = ref(false);
+const retrievalError = ref<string | null>(null);
+const retrievalResult = ref<RetrievalResponse | null>(null);
+const panel = ref<HTMLElement | null>(null);
+
+const tabs = ["overview", "structure", "chunks", "quality", "retrieval"] as const;
 const activeTab = ref<(typeof tabs)[number]>("overview");
 
 watch(
   () => props.open,
   (open) => {
-    if (open) activeTab.value = "overview";
+    if (open) {
+      activeTab.value = props.initialTab ?? "overview";
+      retrievalQuery.value = "";
+      retrievalError.value = null;
+      retrievalResult.value = null;
+      void scrollToFocusedChunk();
+    }
   },
 );
+
+watch(
+  () => [props.inspector, props.focusChunkIndex, activeTab.value] as const,
+  () => {
+    if (props.open && activeTab.value === "chunks") void scrollToFocusedChunk();
+  },
+);
+
+async function scrollToFocusedChunk(): Promise<void> {
+  if (props.focusChunkIndex === null || props.focusChunkIndex === undefined) return;
+  await nextTick();
+  const target = panel.value?.querySelector<HTMLElement>(
+    `[data-chunk-index="${props.focusChunkIndex}"]`,
+  );
+  target?.scrollIntoView({ behavior: "smooth", block: "center" });
+}
 
 const structureGroups = computed(() => {
   if (!props.inspector) return [];
@@ -84,11 +117,31 @@ function duration(value: number | null): string {
 function warningClass(warning: QualityWarning): string {
   return `quality-warning ${warning.severity}`;
 }
+
+async function runRetrieval(): Promise<void> {
+  const query = retrievalQuery.value.trim();
+  if (!query || retrievalLoading.value) return;
+  retrievalLoading.value = true;
+  retrievalError.value = null;
+  retrievalResult.value = null;
+  try {
+    retrievalResult.value = await knowledge.retrieve(query);
+  } catch (reason) {
+    retrievalError.value = reason instanceof Error ? reason.message : String(reason);
+  } finally {
+    retrievalLoading.value = false;
+  }
+}
+
+function score(value: number | null): string {
+  if (value === null) return "—";
+  return value.toFixed(4);
+}
 </script>
 
 <template>
   <div v-if="open" class="inspector-backdrop" @click.self="emit('close')">
-    <section class="inspector-panel" role="dialog" aria-modal="true" aria-label="Document Inspector">
+    <section ref="panel" class="inspector-panel" role="dialog" aria-modal="true" aria-label="Document Inspector">
       <header class="inspector-header">
         <div>
           <p class="eyebrow">DOCUMENT INSPECTOR</p>
@@ -164,7 +217,13 @@ function warningClass(warning: QualityWarning): string {
             <span>Overlap {{ inspector.chunk_plan.overlap_chars }} chars</span>
             <span>{{ inspector.chunk_plan.parents.length }} parent section(s)</span>
           </div>
-          <article v-for="chunk in inspector.chunk_plan.chunks" :key="chunk.index" class="inspector-chunk">
+          <article
+            v-for="chunk in inspector.chunk_plan.chunks"
+            :key="chunk.index"
+            class="inspector-chunk"
+            :class="{ 'citation-focus': chunk.index === props.focusChunkIndex }"
+            :data-chunk-index="chunk.index"
+          >
             <div class="chunk-head">
               <strong>Chunk #{{ chunk.index }}</strong>
               <span>{{ chunk.char_count }} chars</span>
@@ -180,7 +239,7 @@ function warningClass(warning: QualityWarning): string {
           </article>
         </div>
 
-        <div v-else class="inspector-content inspector-scroll">
+        <div v-else-if="activeTab === 'quality'" class="inspector-content inspector-scroll">
           <div class="quality-status-row">
             <strong :class="`quality-state ${inspector.quality.status}`">{{ inspector.quality.status }}</strong>
             <span>Chunk heuristic {{ inspector.quality.chunking.heuristic_score }}/100</span>
@@ -208,6 +267,77 @@ function warningClass(warning: QualityWarning): string {
             </article>
           </div>
           <div v-else class="quality-pass-copy">No deterministic ingestion warnings were detected.</div>
+        </div>
+
+        <div v-else class="inspector-content inspector-scroll">
+          <form class="retrieval-form" @submit.prevent="runRetrieval">
+            <div>
+              <strong>Hybrid retrieval probe</strong>
+              <p class="muted">Dense Qdrant + SQLite FTS5 → RRF → reranker → context assembly.</p>
+            </div>
+            <div class="retrieval-query-row">
+              <input
+                v-model="retrievalQuery"
+                type="search"
+                placeholder="Ask a question to inspect Top-K evidence"
+                autocomplete="off"
+              />
+              <button type="submit" :disabled="retrievalLoading || !retrievalQuery.trim()">
+                {{ retrievalLoading ? "Retrieving…" : "Retrieve" }}
+              </button>
+            </div>
+          </form>
+
+          <div v-if="retrievalError" class="error">{{ retrievalError }}</div>
+
+          <template v-if="retrievalResult">
+            <div class="retrieval-trace">
+              <span>{{ retrievalResult.trace.strategy_id }}</span>
+              <span>Reranker {{ retrievalResult.trace.reranker_id }}</span>
+              <span>Dense {{ retrievalResult.trace.dense_candidates }}</span>
+              <span>FTS5 {{ retrievalResult.trace.lexical_candidates }}</span>
+              <span>Fused {{ retrievalResult.trace.fused_candidates }}</span>
+              <span>Total {{ retrievalResult.trace.total_ms }} ms</span>
+            </div>
+            <div v-if="retrievalResult.trace.warnings.length" class="quality-warning-list">
+              <article v-for="warning in retrievalResult.trace.warnings" :key="warning" class="quality-warning warning">
+                <strong>RETRIEVAL_WARNING</strong>
+                <p>{{ warning }}</p>
+              </article>
+            </div>
+
+            <section class="retrieval-results">
+              <h3>Top-K chunks</h3>
+              <article v-for="hit in retrievalResult.hits" :key="hit.chunk_id" class="retrieval-hit">
+                <div class="chunk-head">
+                  <strong>#{{ hit.final_rank }} · Chunk {{ hit.chunk_index }}</strong>
+                  <span>RRF {{ score(hit.fusion_score) }}</span>
+                </div>
+                <div class="chunk-provenance">
+                  <span v-if="hit.heading_path.length">{{ hit.heading_path.join(" › ") }}</span>
+                  <span v-if="hit.pages.length">Page {{ hit.pages.join(", ") }}</span>
+                  <span v-if="hit.sheets.length">Sheet {{ hit.sheets.join(", ") }}</span>
+                  <span>Dense {{ score(hit.dense_score) }} · rank {{ hit.dense_rank ?? "—" }}</span>
+                  <span>FTS5 {{ score(hit.lexical_score) }} · rank {{ hit.lexical_rank ?? "—" }}</span>
+                </div>
+                <pre>{{ hit.text }}</pre>
+              </article>
+              <div v-if="!retrievalResult.hits.length" class="empty-state">No evidence matched this query.</div>
+            </section>
+
+            <section class="retrieval-results">
+              <h3>Assembled context</h3>
+              <p class="muted">{{ retrievalResult.context.total_chars }} chars<span v-if="retrievalResult.context.truncated"> · truncated by budget</span></p>
+              <article v-for="passage in retrievalResult.context.passages" :key="passage.primary_chunk_id" class="retrieval-hit">
+                <div class="chunk-provenance">
+                  <span>{{ passage.chunk_ids.length }} chunk(s)</span>
+                  <span v-if="passage.heading_path.length">{{ passage.heading_path.join(" › ") }}</span>
+                  <span v-if="passage.pages.length">Page {{ passage.pages.join(", ") }}</span>
+                </div>
+                <pre>{{ passage.text }}</pre>
+              </article>
+            </section>
+          </template>
         </div>
       </template>
     </section>

@@ -20,7 +20,9 @@ class DocumentRepository:
     def __init__(self, session: Session) -> None:
         self.session = session
 
-    def list(self, workspace_id: str, *, include_archived: bool = False) -> list[DocumentModel]:
+    def list_for_workspace(
+        self, workspace_id: str, *, include_archived: bool = False
+    ) -> list[DocumentModel]:
         statement = select(DocumentModel).where(DocumentModel.workspace_id == workspace_id)
         if not include_archived:
             statement = statement.where(DocumentModel.archived_at.is_(None))
@@ -40,6 +42,31 @@ class DocumentRepository:
 
     def add(self, document: DocumentModel) -> None:
         self.session.add(document)
+
+    def retrieval_targets(self, workspace_id: str) -> list[tuple[str, str]]:
+        statement = (
+            select(DocumentModel.embedding_model_id, DocumentModel.qdrant_collection)
+            .where(
+                DocumentModel.workspace_id == workspace_id,
+                DocumentModel.status == "ready",
+                DocumentModel.archived_at.is_(None),
+                DocumentModel.embedding_model_id.is_not(None),
+                DocumentModel.qdrant_collection.is_not(None),
+            )
+            .order_by(DocumentModel.updated_at.desc())
+        )
+        rows = self.session.execute(statement).all()
+        targets: list[tuple[str, str]] = []
+        seen: set[tuple[str, str]] = set()
+        for model_id, collection in rows:
+            if model_id is None or collection is None:
+                continue
+            target = (str(model_id), str(collection))
+            if target in seen:
+                continue
+            seen.add(target)
+            targets.append(target)
+        return targets
 
 
 class DocumentFileRepository:
@@ -61,6 +88,15 @@ class DocumentChunkRepository:
     def __init__(self, session: Session) -> None:
         self.session = session
 
+    def get(self, chunk_id: str) -> DocumentChunkModel | None:
+        return self.session.get(DocumentChunkModel, chunk_id)
+
+    def get_many(self, chunk_ids: list[str]) -> list[DocumentChunkModel]:
+        if not chunk_ids:
+            return []
+        statement = select(DocumentChunkModel).where(DocumentChunkModel.id.in_(chunk_ids))
+        return list(self.session.scalars(statement))
+
     def list_for_document(self, document_id: str) -> list[DocumentChunkModel]:
         statement = (
             select(DocumentChunkModel)
@@ -79,6 +115,25 @@ class DocumentChunkRepository:
     def delete_for_document(self, document_id: str) -> None:
         for item in self.list_for_document(document_id):
             self.session.delete(item)
+
+    def neighbors(
+        self,
+        document_id: str,
+        *,
+        chunk_index: int,
+        window: int,
+    ) -> list[DocumentChunkModel]:
+        lower = max(0, chunk_index - window)
+        upper = chunk_index + window
+        statement = (
+            select(DocumentChunkModel)
+            .where(
+                DocumentChunkModel.document_id == document_id,
+                DocumentChunkModel.chunk_index.between(lower, upper),
+            )
+            .order_by(DocumentChunkModel.chunk_index.asc())
+        )
+        return list(self.session.scalars(statement))
 
 
 class IngestionJobRepository:

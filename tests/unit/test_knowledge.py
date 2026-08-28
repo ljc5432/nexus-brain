@@ -94,3 +94,41 @@ def test_qdrant_adapter_creates_upserts_and_deletes() -> None:
     assert ("PUT", "/collections/test_collection/points") in requests
     assert ("POST", "/collections/test_collection/points/delete") in requests
     assert collection_name_for_model("model/abc") == "nexus_chunks_model_abc"
+
+
+def test_qdrant_search_is_workspace_scoped() -> None:
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["path"] = request.url.path
+        captured["body"] = request.content.decode("utf-8")
+        return httpx.Response(
+            200,
+            json={
+                "result": [
+                    {
+                        "id": "chunk-1",
+                        "score": 0.91,
+                        "payload": {"workspace_id": "workspace-1"},
+                    }
+                ]
+            },
+        )
+
+    async def scenario() -> None:
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        index = QdrantVectorIndex("http://127.0.0.1:6333", client)
+        hits = await index.search(
+            "test_collection",
+            [0.1, 0.2, 0.3],
+            workspace_id="workspace-1",
+            limit=5,
+        )
+        assert hits[0].id == "chunk-1"
+        assert hits[0].score == 0.91
+        await client.aclose()
+
+    asyncio.run(scenario())
+    assert captured["path"] == "/collections/test_collection/points/search"
+    assert '"key":"workspace_id"' in str(captured["body"])
+    assert '"value":"workspace-1"' in str(captured["body"])

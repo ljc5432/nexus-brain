@@ -275,3 +275,64 @@ export interface DocumentInspector {
   chunk_plan: InspectorChunkPlan;
   quality: IngestionQualityReport;
 }
+
+export interface RetrievalHit {
+  chunk_id: string;
+  document_id: string;
+  workspace_id: string;
+  chunk_index: number;
+  text: string;
+  char_count: number;
+  pages: number[];
+  sheets: string[];
+  cell_ranges: string[];
+  heading_path: string[];
+  element_ids: string[];
+  parent_key: string | null;
+  dense_score: number | null;
+  lexical_score: number | null;
+  dense_rank: number | null;
+  lexical_rank: number | null;
+  fusion_score: number;
+  rerank_score: number;
+  final_rank: number;
+}
+
+export interface RetrievalContextPassage {
+  primary_chunk_id: string;
+  chunk_ids: string[];
+  document_id: string;
+  pages: number[];
+  sheets: string[];
+  heading_path: string[];
+  parent_key: string | null;
+  text: string;
+  char_count: number;
+}
+
+export interface RetrievalResponse {
+  query: string;
+  workspace_id: string;
+  hits: RetrievalHit[];
+  context: {
+    passages: RetrievalContextPassage[];
+    total_chars: number;
+    truncated: boolean;
+  };
+  trace: {
+    strategy_id: string;
+    reranker_id: string;
+    dense_candidates: number;
+    lexical_candidates: number;
+    fused_candidates: number;
+    final_candidates: number;
+    dense_ms: number;
+    lexical_ms: number;
+    fusion_ms: number;
+    rerank_ms: number;
+    context_ms: number;
+    total_ms: number;
+    dense_error_code: string | null;
+    warnings: string[];
+  };
+}

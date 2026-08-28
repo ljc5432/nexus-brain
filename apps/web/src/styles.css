@@ -931,3 +931,351 @@ button.danger:disabled {
     grid-template-columns: 1fr;
   }
 }
+
+.retrieval-form {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.retrieval-form p {
+  margin: 4px 0 0;
+}
+
+.retrieval-query-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+}
+
+.retrieval-query-row input {
+  min-width: 0;
+}
+
+.retrieval-trace {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.retrieval-trace span {
+  border: 1px solid var(--border-subtle, #334155);
+  border-radius: 999px;
+  padding: 5px 9px;
+  color: var(--text-muted, #cbd5e1);
+  font-size: 0.82rem;
+}
+
+.retrieval-results {
+  display: grid;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.retrieval-results h3 {
+  margin: 0;
+}
+
+.retrieval-hit {
+  border: 1px solid var(--border-subtle, #334155);
+  border-radius: 14px;
+  padding: 14px;
+  background: rgba(15, 23, 42, 0.38);
+}
+
+.retrieval-hit pre {
+  margin: 10px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  line-height: 1.55;
+}
+
+@media (max-width: 720px) {
+  .retrieval-query-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* S5B Workspace Assistant ------------------------------------------------- */
+.assistant-shell {
+  width: min(1240px, 100%);
+  min-height: 690px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: 290px minmax(0, 1fr);
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 22px;
+  background: rgba(10, 15, 27, 0.84);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.24);
+}
+
+.assistant-sidebar {
+  padding: 18px;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(17, 24, 39, 0.54);
+}
+
+.assistant-sidebar-head,
+.assistant-main-head,
+.assistant-composer-actions,
+.assistant-message-meta,
+.assistant-retrieval-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.assistant-sidebar-head {
+  align-items: flex-start;
+}
+
+.assistant-conversations {
+  display: grid;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.assistant-conversation-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  border: 1px solid transparent;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.assistant-conversation-row.active {
+  border-color: rgba(96, 165, 250, 0.42);
+  background: rgba(37, 99, 235, 0.13);
+}
+
+.assistant-conversation-select {
+  min-width: 0;
+  padding: 11px 12px;
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  background: transparent;
+  border: 0;
+}
+
+.assistant-conversation-select:not(:disabled):hover {
+  background: rgba(96, 165, 250, 0.08);
+}
+
+.assistant-conversation-select span,
+.assistant-conversation-select small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assistant-conversation-select small {
+  color: #8794a8;
+  font-weight: 500;
+  font-size: 10px;
+}
+
+.assistant-conversation-delete {
+  align-self: center;
+  margin-right: 6px;
+  padding: 5px 8px;
+}
+
+.assistant-main {
+  min-width: 0;
+  min-height: 690px;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto auto;
+}
+
+.assistant-main-head {
+  padding: 20px 22px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.assistant-main-head h2 {
+  margin: 0 0 4px;
+  font-size: 20px;
+}
+
+.assistant-main-head p {
+  margin: 0;
+  font-size: 12px;
+}
+
+.assistant-mode {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.assistant-mode button.active {
+  background: rgba(37, 99, 235, 0.3);
+  border-color: rgba(96, 165, 250, 0.7);
+  color: #fff;
+}
+
+.assistant-empty,
+.assistant-welcome {
+  margin: auto;
+  max-width: 620px;
+  padding: 32px;
+  text-align: center;
+  color: #aebbd0;
+}
+
+.assistant-welcome h3 {
+  margin: 5px 0 8px;
+  color: #f8fafc;
+  font-size: 24px;
+}
+
+.assistant-welcome p:last-child {
+  margin: 0;
+  line-height: 1.7;
+}
+
+.assistant-messages {
+  min-height: 0;
+  padding: 22px;
+  overflow: auto;
+}
+
+.assistant-message {
+  width: min(820px, 92%);
+  margin-bottom: 18px;
+  padding: 15px 17px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 16px;
+  background: rgba(30, 41, 59, 0.48);
+}
+
+.assistant-message.user {
+  margin-left: auto;
+  background: rgba(37, 99, 235, 0.18);
+  border-color: rgba(96, 165, 250, 0.3);
+}
+
+.assistant-message.assistant {
+  margin-right: auto;
+}
+
+.assistant-message-meta {
+  justify-content: flex-start;
+  margin-bottom: 8px;
+  font-size: 11px;
+  color: #9aa8bb;
+}
+
+.assistant-message-meta strong {
+  color: #dbeafe;
+}
+
+.assistant-failed {
+  color: #fca5a5;
+}
+
+.assistant-message-content {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.72;
+  color: #e5e7eb;
+}
+
+.assistant-citations {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 12px;
+}
+
+.assistant-citation {
+  padding: 7px 9px;
+  border-radius: 999px;
+  background: rgba(30, 64, 175, 0.18);
+  border-color: rgba(96, 165, 250, 0.34);
+  color: #bfdbfe;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.assistant-citation:not(:disabled):hover {
+  background: rgba(37, 99, 235, 0.28);
+}
+
+.assistant-retrieval-strip {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  padding: 9px 22px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  color: #94a3b8;
+  font-size: 10px;
+}
+
+.assistant-retrieval-strip span {
+  padding: 4px 7px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 999px;
+}
+
+.assistant-retrieval-strip span:first-child {
+  color: #86efac;
+}
+
+.assistant-retrieval-strip span:first-child.weak {
+  color: #fde68a;
+}
+
+.assistant-error {
+  margin: 8px 22px 0;
+}
+
+.assistant-composer {
+  display: grid;
+  gap: 8px;
+  padding: 14px 22px 20px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(9, 13, 22, 0.56);
+}
+
+.assistant-composer textarea {
+  min-height: 78px;
+  max-height: 180px;
+}
+
+.inspector-chunk.citation-focus {
+  border-color: rgba(96, 165, 250, 0.78);
+  box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.24), 0 0 28px rgba(37, 99, 235, 0.12);
+}
+
+@media (max-width: 900px) {
+  .assistant-shell {
+    grid-template-columns: 1fr;
+  }
+
+  .assistant-sidebar {
+    border-right: 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .assistant-main-head,
+  .assistant-composer-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .assistant-mode {
+    flex-wrap: wrap;
+  }
+
+  .assistant-message {
+    width: 100%;
+  }
+}
+

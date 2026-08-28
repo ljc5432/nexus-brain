@@ -4,10 +4,13 @@ from collections.abc import Iterator
 from typing import Annotated
 
 from fastapi import Depends, Header, HTTPException, Request
+from nexus_core.assistant.service import AssistantService
 from nexus_core.config import Settings
 from nexus_core.errors import ApiError
 from nexus_core.knowledge.service import KnowledgeService
+from nexus_core.knowledge.vector_index import QdrantVectorIndex
 from nexus_core.model_gateway import ModelGatewayRuntime, ModelService
+from nexus_core.retrieval.service import ModelGatewayQueryEmbedder, RetrievalService
 from nexus_core.runtime_auth import require_runtime_token
 from nexus_core.storage import StorageRuntime
 from nexus_core.workspace.service import WorkspaceService
@@ -87,7 +90,32 @@ def get_model_service(
     return ModelService(session, runtime)
 
 
+def get_retrieval_service(
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+    runtime: Annotated[ModelGatewayRuntime, Depends(get_model_runtime)],
+) -> RetrievalService:
+    vector_index = getattr(request.app.state, "vector_index", None)
+    if vector_index is not None and not isinstance(vector_index, QdrantVectorIndex):
+        raise RuntimeError("retrieval vector index is not initialized correctly")
+    return RetrievalService(
+        session,
+        embedder=ModelGatewayQueryEmbedder(session, runtime),
+        vector_index=vector_index,
+    )
+
+
+def get_assistant_service(
+    session: Annotated[Session, Depends(get_session)],
+    retrieval: Annotated[RetrievalService, Depends(get_retrieval_service)],
+    models: Annotated[ModelService, Depends(get_model_service)],
+) -> AssistantService:
+    return AssistantService(session, retrieval=retrieval, models=models)
+
+
 StorageDependency = Annotated[StorageRuntime, Depends(get_storage)]
 WorkspaceServiceDependency = Annotated[WorkspaceService, Depends(get_workspace_service)]
 ModelServiceDependency = Annotated[ModelService, Depends(get_model_service)]
 KnowledgeServiceDependency = Annotated[KnowledgeService, Depends(get_knowledge_service)]
+RetrievalServiceDependency = Annotated[RetrievalService, Depends(get_retrieval_service)]
+AssistantServiceDependency = Annotated[AssistantService, Depends(get_assistant_service)]

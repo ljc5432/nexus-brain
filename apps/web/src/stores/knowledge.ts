@@ -9,6 +9,7 @@ import type {
   IngestionJobListResponse,
   KnowledgeDocument,
   KnowledgeStatus,
+  RetrievalResponse,
   UploadPolicy,
   UploadResponse,
 } from "../types/knowledge";
@@ -115,6 +116,15 @@ export const useKnowledgeStore = defineStore("knowledge", () => {
     );
   }
 
+  async function retrieve(query: string, topK = 5): Promise<RetrievalResponse> {
+    if (!workspaceId.value) throw new Error("Select a workspace before running retrieval.");
+    return localApiRequest<RetrievalResponse>("POST", "/api/v1/retrieval/query", {
+      workspace_id: workspaceId.value,
+      query,
+      top_k: topK,
+    });
+  }
+
   function startPolling(): void {
     stopPolling();
     pollTimer = window.setInterval(() => void refresh(), 1500);
@@ -143,6 +153,7 @@ export const useKnowledgeStore = defineStore("knowledge", () => {
     remove,
     retry,
     inspect,
+    retrieve,
     startPolling,
     stopPolling,
   };

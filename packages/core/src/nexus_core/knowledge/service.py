@@ -76,7 +76,7 @@ class KnowledgeService:
         include_archived: bool = False,
     ) -> list[DocumentRead]:
         self._require_workspace(workspace_id)
-        items = self.documents.list(workspace_id, include_archived=include_archived)
+        items = self.documents.list_for_workspace(workspace_id, include_archived=include_archived)
         return [DocumentRead.model_validate(item) for item in items]
 
     def get_document(self, document_id: str) -> DocumentRead:

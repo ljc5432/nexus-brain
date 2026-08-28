@@ -16,7 +16,7 @@ def test_storage_bootstrap_enables_sqlite_safety_pragmas(tmp_path: Path) -> None
         assert status.database_path == str(database_path)
         assert status.journal_mode == "wal"
         assert status.foreign_keys is True
-        assert status.migration_revision == "20260817_0003"
+        assert status.migration_revision == "20260828_0005"
         with storage.engine.connect() as connection:
             tables = {
                 row[0]
@@ -30,6 +30,10 @@ def test_storage_bootstrap_enables_sqlite_safety_pragmas(tmp_path: Path) -> None
             "document_chunks",
             "ingestion_jobs",
             "job_attempts",
+            "document_chunks_fts",
+            "conversations",
+            "conversation_messages",
+            "message_citations",
         } <= tables
     finally:
         storage.close()

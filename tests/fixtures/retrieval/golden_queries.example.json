@@ -1,0 +1,18 @@
+{
+  "workspace_id": "replace-with-workspace-id",
+  "top_k": 5,
+  "cases": [
+    {
+      "id": "exact-error-code",
+      "query": "What does DOCUMENT_ENGINE_FAILED mean?",
+      "relevant_chunk_ids": ["replace-with-stable-chunk-id"],
+      "relevant_document_ids": []
+    },
+    {
+      "id": "document-level-example",
+      "query": "Summarize the section about hybrid retrieval.",
+      "relevant_chunk_ids": [],
+      "relevant_document_ids": ["replace-with-document-id"]
+    }
+  ]
+}

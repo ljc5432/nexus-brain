@@ -15,7 +15,14 @@ _COLLECTION_SAFE = re.compile(r"[^a-zA-Z0-9_-]+")
 class VectorPoint:
     id: str
     vector: list[float]
-    payload: dict[str, str | int]
+    payload: dict[str, object]
+
+
+@dataclass(frozen=True, slots=True)
+class VectorSearchHit:
+    id: str
+    score: float
+    payload: dict[str, object]
 
 
 class VectorIndex(Protocol):
@@ -26,6 +33,15 @@ class VectorIndex(Protocol):
     async def upsert(self, name: str, points: list[VectorPoint]) -> None: ...
 
     async def delete_document(self, name: str, document_id: str) -> None: ...
+
+    async def search(
+        self,
+        name: str,
+        vector: list[float],
+        *,
+        workspace_id: str,
+        limit: int,
+    ) -> list[VectorSearchHit]: ...
 
 
 class QdrantVectorIndex:
@@ -115,6 +131,75 @@ class QdrantVectorIndex:
             return
         if not response.is_success:
             self._raise_response(response)
+
+    async def search(
+        self,
+        name: str,
+        vector: list[float],
+        *,
+        workspace_id: str,
+        limit: int,
+    ) -> list[VectorSearchHit]:
+        response = await self._request(
+            "POST",
+            f"/collections/{name}/points/search",
+            json={
+                "vector": vector,
+                "filter": {
+                    "must": [
+                        {"key": "workspace_id", "match": {"value": workspace_id}},
+                    ]
+                },
+                "limit": limit,
+                "with_payload": True,
+                "with_vector": False,
+            },
+        )
+        if response.status_code == 404:
+            response = await self._request(
+                "POST",
+                f"/collections/{name}/points/query",
+                json={
+                    "query": vector,
+                    "filter": {
+                        "must": [
+                            {"key": "workspace_id", "match": {"value": workspace_id}},
+                        ]
+                    },
+                    "limit": limit,
+                    "with_payload": True,
+                    "with_vector": False,
+                },
+            )
+        if not response.is_success:
+            self._raise_response(response)
+        payload = response.json()
+        raw_result = payload.get("result", [])
+        raw_points = raw_result.get("points", []) if isinstance(raw_result, dict) else raw_result
+        if not isinstance(raw_points, list):
+            raise IngestionError(
+                code="VECTOR_INDEX_INVALID_RESPONSE",
+                message="Qdrant returned an unsupported search response.",
+                retryable=True,
+            )
+        hits: list[VectorSearchHit] = []
+        for item in raw_points:
+            if not isinstance(item, dict):
+                continue
+            point_id = item.get("id")
+            score = item.get("score")
+            if point_id is None or not isinstance(score, (int, float)):
+                continue
+            raw_payload = item.get("payload")
+            hit_payload = raw_payload if isinstance(raw_payload, dict) else {}
+            hits.append(
+                VectorSearchHit(
+                    id=str(point_id),
+                    score=float(score),
+                    payload=dict(hit_payload),
+                )
+            )
+        return hits
 
     async def close(self) -> None:
         if self._owns_client:
