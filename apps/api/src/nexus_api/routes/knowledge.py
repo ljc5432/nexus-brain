@@ -5,6 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, File, Form, Query, UploadFile, status
 from nexus_core.knowledge.schemas import (
     ChunkList,
+    DocumentInspectorRead,
     DocumentList,
     DocumentRead,
     IngestionJobList,
@@ -70,6 +71,14 @@ def get_document(document_id: str, service: KnowledgeServiceDependency) -> Docum
 @router.get("/documents/{document_id}/chunks", response_model=ChunkList)
 def list_document_chunks(document_id: str, service: KnowledgeServiceDependency) -> ChunkList:
     return ChunkList(items=service.list_chunks(document_id))
+
+
+@router.get("/documents/{document_id}/inspector", response_model=DocumentInspectorRead)
+def inspect_document(
+    document_id: str,
+    service: KnowledgeServiceDependency,
+) -> DocumentInspectorRead:
+    return service.inspect_document(document_id)
 
 
 @router.delete(

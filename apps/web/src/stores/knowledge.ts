@@ -3,6 +3,7 @@ import { computed, ref } from "vue";
 
 import { localApiRequest, localApiUpload } from "../api/localApi";
 import type {
+  DocumentInspector,
   DocumentListResponse,
   IngestionJob,
   IngestionJobListResponse,
@@ -107,6 +108,13 @@ export const useKnowledgeStore = defineStore("knowledge", () => {
     await refresh();
   }
 
+  async function inspect(documentId: string): Promise<DocumentInspector> {
+    return localApiRequest<DocumentInspector>(
+      "GET",
+      `/api/v1/documents/${encodeURIComponent(documentId)}/inspector`,
+    );
+  }
+
   function startPolling(): void {
     stopPolling();
     pollTimer = window.setInterval(() => void refresh(), 1500);
@@ -134,6 +142,7 @@ export const useKnowledgeStore = defineStore("knowledge", () => {
     upload,
     remove,
     retry,
+    inspect,
     startPolling,
     stopPolling,
   };

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from datetime import datetime
 from pathlib import Path
+from typing import cast
 from uuid import uuid4
 
 from sqlalchemy import func, select
@@ -10,7 +12,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from nexus_core.errors import ApiError
+from nexus_core.knowledge.document_ir import DocumentIR
 from nexus_core.knowledge.file_storage import ALLOWED_EXTENSIONS, KnowledgeFileStorage
+from nexus_core.knowledge.quality import (
+    QUALITY_REPORT_SCHEMA_VERSION,
+    IngestionQualityReport,
+    evaluate_ingestion_quality_from_payload,
+)
 from nexus_core.knowledge.repository import (
     DocumentChunkRepository,
     DocumentFileRepository,
@@ -19,7 +27,10 @@ from nexus_core.knowledge.repository import (
 )
 from nexus_core.knowledge.schemas import (
     ChunkRead,
+    DocumentInspectorOverviewRead,
+    DocumentInspectorRead,
     DocumentRead,
+    DocumentStatus,
     IngestionJobRead,
     KnowledgeStatusRead,
     UploadPolicyRead,
@@ -75,6 +86,106 @@ class KnowledgeService:
         self._require_document(document_id)
         items = self.chunks.list_for_document(document_id)
         return [ChunkRead.model_validate(item) for item in items]
+
+    def inspect_document(self, document_id: str) -> DocumentInspectorRead:
+        document = self._require_document(document_id)
+        try:
+            document_ir = DocumentIR.model_validate_json(
+                self.files.read_document_ir(
+                    workspace_id=document.workspace_id,
+                    document_id=document.id,
+                )
+            )
+            chunk_plan_payload = json.loads(
+                self.files.read_chunk_plan(
+                    workspace_id=document.workspace_id,
+                    document_id=document.id,
+                )
+            )
+        except FileNotFoundError as error:
+            raise ApiError(
+                code="DOCUMENT_INSPECTOR_UNAVAILABLE",
+                message=(
+                    "Document intelligence artifacts are unavailable. Re-import the document "
+                    "with the current S4.5 pipeline."
+                ),
+                status_code=409,
+            ) from error
+        except (ValueError, json.JSONDecodeError) as error:
+            raise ApiError(
+                code="DOCUMENT_INSPECTOR_CORRUPT",
+                message="Stored document intelligence artifacts could not be read safely.",
+                status_code=500,
+            ) from error
+
+        if not isinstance(chunk_plan_payload, dict):
+            raise ApiError(
+                code="DOCUMENT_INSPECTOR_CORRUPT",
+                message="Stored chunk-plan data is not a valid object.",
+                status_code=500,
+            )
+
+        try:
+            quality = IngestionQualityReport.model_validate_json(
+                self.files.read_quality_report(
+                    workspace_id=document.workspace_id,
+                    document_id=document.id,
+                )
+            )
+            if quality.schema_version != QUALITY_REPORT_SCHEMA_VERSION:
+                quality = evaluate_ingestion_quality_from_payload(
+                    document_ir,
+                    chunk_plan_payload,
+                )
+        except FileNotFoundError:
+            # S4.5 artifacts produced before NB2-DOC-07 already persist deterministic chunk
+            # metrics. Reconstruct the report in-memory so existing Phase-3 documents remain
+            # inspectable without rewriting history during a GET request.
+            quality = evaluate_ingestion_quality_from_payload(document_ir, chunk_plan_payload)
+        except ValueError as error:
+            raise ApiError(
+                code="DOCUMENT_INSPECTOR_CORRUPT",
+                message="Stored ingestion-quality data could not be read safely.",
+                status_code=500,
+            ) from error
+
+        jobs = self.jobs.list_for_workspace(document.workspace_id, document_id=document.id)
+        latest_ingest = next((item for item in jobs if item.job_type == "ingest"), None)
+        ingestion_duration_ms: int | None = None
+        if latest_ingest is not None and latest_ingest.started_at is not None:
+            finished_at = latest_ingest.completed_at or latest_ingest.updated_at
+            ingestion_duration_ms = max(
+                0,
+                round((finished_at - latest_ingest.started_at).total_seconds() * 1000),
+            )
+
+        return DocumentInspectorRead(
+            overview=DocumentInspectorOverviewRead(
+                document_id=document.id,
+                workspace_id=document.workspace_id,
+                title=document.title,
+                original_filename=document.original_filename,
+                media_type=document.media_type,
+                status=cast(DocumentStatus, document.status),
+                parser_id=document_ir.parser_id,
+                document_ir_schema=document_ir.schema_version,
+                chunk_plan_schema=str(
+                    chunk_plan_payload.get("schema_version") or "nexus-chunk-plan/v1"
+                ),
+                chunk_strategy=str(chunk_plan_payload.get("strategy_id") or "structure-aware-v2"),
+                chunk_count=quality.chunking.chunk_count,
+                indexed_chunk_count=document.chunk_count,
+                embedding_model_id=document.embedding_model_id,
+                embedding_dimensions=document.embedding_dimensions,
+                page_count=quality.parsing.page_count,
+                sheet_count=quality.parsing.sheet_count,
+                ocr_used=quality.ocr.used,
+                ingestion_duration_ms=ingestion_duration_ms,
+            ),
+            structure=document_ir,
+            chunk_plan=chunk_plan_payload,
+            quality=quality,
+        )
 
     def list_jobs(
         self,

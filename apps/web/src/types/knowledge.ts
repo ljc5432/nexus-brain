@@ -74,3 +74,204 @@ export interface UploadResponse {
   document: KnowledgeDocument;
   job: IngestionJob;
 }
+
+export type ElementKind =
+  | "heading"
+  | "paragraph"
+  | "list_item"
+  | "code"
+  | "table"
+  | "formula"
+  | "image"
+  | "chart";
+
+export interface BoundingBox {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  coord_origin: string | null;
+}
+
+export interface SourceLocation {
+  page: number | null;
+  start_line: number | null;
+  end_line: number | null;
+  sheet: string | null;
+  cell_range: string | null;
+  bbox: BoundingBox | null;
+}
+
+export interface TablePayload {
+  caption: string | null;
+  headers: string[];
+  rows: string[][];
+}
+
+export interface FormulaPayload {
+  latex: string | null;
+  mathml: string | null;
+  omml: string | null;
+  source_text: string | null;
+}
+
+export interface ImagePayload {
+  asset_ref: string | null;
+  caption: string | null;
+  description: string | null;
+}
+
+export interface DocumentElement {
+  id: string;
+  kind: ElementKind;
+  order: number;
+  text: string | null;
+  level: number | null;
+  location: SourceLocation;
+  table: TablePayload | null;
+  formula: FormulaPayload | null;
+  image: ImagePayload | null;
+  metadata: Record<string, string | number | boolean | null>;
+}
+
+export interface DocumentIR {
+  schema_version: string;
+  parser_id: string;
+  source_filename: string;
+  media_type: string;
+  title: string | null;
+  elements: DocumentElement[];
+  metadata: Record<string, string | number | boolean | null>;
+}
+
+export interface InspectorChunkProvenance {
+  element_ids: string[];
+  element_orders: number[];
+  element_kinds: ElementKind[];
+  pages: number[];
+  sheets: string[];
+  cell_ranges: string[];
+  start_line: number | null;
+  end_line: number | null;
+  heading_path: string[];
+  context_element_ids: string[];
+  parent_key: string;
+  split_element: boolean;
+}
+
+export interface InspectorChunk {
+  index: number;
+  text: string;
+  char_count: number;
+  content_hash: string;
+  provenance: InspectorChunkProvenance;
+}
+
+export interface InspectorParent {
+  key: string;
+  heading_path: string[];
+  element_ids: string[];
+  text: string;
+}
+
+export interface InspectorChunkPlan {
+  schema_version: string;
+  strategy_id: string;
+  target_size_chars: number;
+  overlap_chars: number;
+  parents: InspectorParent[];
+  chunks: InspectorChunk[];
+  quality: {
+    chunk_count: number;
+    average_chars: number;
+    min_chars: number;
+    max_chars: number;
+    oversized_rate: number;
+    undersized_rate: number;
+    duplicate_chunk_ratio: number;
+    source_element_coverage: number;
+    heading_context_coverage: number;
+    split_element_count: number;
+    atomic_split_count: number;
+    heuristic_score: number;
+    warnings: string[];
+  };
+}
+
+export interface QualityWarning {
+  code: string;
+  severity: "info" | "warning" | "error";
+  message: string;
+}
+
+export interface IngestionQualityReport {
+  schema_version: string;
+  status: "pass" | "warning" | "fail";
+  parsing: {
+    success: boolean;
+    parser_id: string;
+    document_ir_schema: string;
+    parsing_ms: number | null;
+    element_count: number;
+    page_count: number;
+    sheet_count: number;
+    searchable_chars: number;
+    reading_order_consistent: boolean;
+  };
+  coverage: {
+    element_counts: Record<string, number>;
+    text_coverage: number;
+    table_coverage: number;
+    formula_coverage: number;
+    image_coverage: number;
+  };
+  ocr: {
+    used: boolean;
+    strategy: string | null;
+  };
+  chunking: {
+    strategy_id: string;
+    chunking_ms: number | null;
+    chunk_count: number;
+    average_chars: number;
+    min_chars: number;
+    max_chars: number;
+    oversized_rate: number;
+    undersized_rate: number;
+    duplicate_chunk_ratio: number;
+    source_element_coverage: number;
+    heading_context_coverage: number;
+    split_element_count: number;
+    atomic_split_count: number;
+    heuristic_score: number;
+  };
+  warnings: QualityWarning[];
+}
+
+export interface DocumentInspectorOverview {
+  document_id: string;
+  workspace_id: string;
+  title: string;
+  original_filename: string;
+  media_type: string;
+  status: DocumentStatus;
+  parser_id: string;
+  document_ir_schema: string;
+  chunk_plan_schema: string;
+  chunk_strategy: string;
+  chunk_count: number;
+  indexed_chunk_count: number;
+  embedding_model_id: string | null;
+  embedding_dimensions: number | null;
+  page_count: number;
+  sheet_count: number;
+  ocr_used: boolean;
+  ingestion_duration_ms: number | null;
+}
+
+export interface DocumentInspector {
+  overview: DocumentInspectorOverview;
+  structure: DocumentIR;
+  chunk_plan: InspectorChunkPlan;
+  quality: IngestionQualityReport;
+}

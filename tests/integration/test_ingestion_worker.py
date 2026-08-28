@@ -158,6 +158,47 @@ def test_worker_ingests_chunks_and_vectors_then_deletes(tmp_path: Path) -> None:
                 assert ready.chunk_count == len(chunks) > 1
                 assert ready.embedding_dimensions == 3
                 assert completed.status == "succeeded"
+                metadata = json.loads(chunks[0].metadata_json or "{}")
+                assert metadata["source"] == "s4.5-phase2"
+                assert metadata["document_ir_schema"] == "nexus-document-ir/v1"
+                assert metadata["chunk_plan_schema"] == "nexus-chunk-plan/v1"
+                assert metadata["chunk_strategy"] == "structure-aware-v2"
+                assert metadata["parser_id"] == "plain-text-v1"
+                assert metadata["element_counts"] == {"paragraph": 1}
+                assert metadata["element_ids"] == ["e000000"]
+                assert metadata["parent_key"] == "root"
+                assert metadata["quality_heuristic_score"] >= 0
+                ir_path = (
+                    tmp_path / "files" / workspace_id / document.id / "derived" / "document-ir.json"
+                )
+                ir_payload = json.loads(ir_path.read_text(encoding="utf-8"))
+                assert ir_payload["schema_version"] == "nexus-document-ir/v1"
+                assert ir_payload["parser_id"] == "plain-text-v1"
+                assert ir_payload["elements"][0]["kind"] == "paragraph"
+                chunk_plan_path = (
+                    tmp_path / "files" / workspace_id / document.id / "derived" / "chunk-plan.json"
+                )
+                chunk_plan_payload = json.loads(chunk_plan_path.read_text(encoding="utf-8"))
+                assert chunk_plan_payload["schema_version"] == "nexus-chunk-plan/v1"
+                assert chunk_plan_payload["strategy_id"] == "structure-aware-v2"
+                assert chunk_plan_payload["quality"]["source_element_coverage"] == 1.0
+                assert len(chunk_plan_payload["chunks"]) == len(chunks)
+                quality_path = (
+                    tmp_path
+                    / "files"
+                    / workspace_id
+                    / document.id
+                    / "derived"
+                    / "quality-report.json"
+                )
+                quality_payload = json.loads(quality_path.read_text(encoding="utf-8"))
+                assert quality_payload["schema_version"] == "nexus-ingestion-quality/v2"
+                assert quality_payload["parsing"]["parser_id"] == "plain-text-v1"
+                assert quality_payload["chunking"]["source_element_coverage"] == 1.0
+                inspector = service.inspect_document(document.id)
+                assert inspector.overview.parser_id == "plain-text-v1"
+                assert inspector.overview.chunk_strategy == "structure-aware-v2"
+                assert inspector.quality.chunking.chunk_count == len(chunks)
                 attempt_count = (
                     session.query(IngestionJobAttemptModel).filter_by(job_id=job.id).count()
                 )
@@ -185,6 +226,9 @@ def test_worker_ingests_chunks_and_vectors_then_deletes(tmp_path: Path) -> None:
                 assert delete_completed.status == "succeeded"
             assert vector_index.deleted_documents == [(collection, document.id)]
             assert not list((tmp_path / "files" / workspace_id / document.id).glob("source.*"))
+            assert not ir_path.exists()
+            assert not chunk_plan_path.exists()
+            assert not quality_path.exists()
         finally:
             await runtime.close()
             storage.close()

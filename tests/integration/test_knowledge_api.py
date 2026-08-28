@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import httpx
@@ -96,3 +97,61 @@ def test_upload_policy_rejects_unsupported_content(tmp_path: Path) -> None:
         )
         assert fake_pdf.status_code == 415
         assert fake_pdf.json()["error"]["code"] == "FILE_CONTENT_MISMATCH"
+
+
+def test_document_inspector_returns_persisted_ir_chunk_plan_and_quality(tmp_path: Path) -> None:
+    from nexus_core.knowledge.document_ir import DocumentElement, DocumentIR, ElementKind
+    from nexus_core.knowledge.file_storage import KnowledgeFileStorage
+    from nexus_core.knowledge.quality import evaluate_ingestion_quality
+    from nexus_core.knowledge.structured_chunker import build_chunk_plan
+
+    with create_client(tmp_path) as client:
+        workspace_id = create_workspace(client, "Inspector")
+        uploaded = client.post(
+            "/api/v1/documents/upload",
+            data={"workspace_id": workspace_id},
+            files={"file": ("inspect.txt", b"Inspector source", "text/plain")},
+        )
+        assert uploaded.status_code == 201
+        document_id = str(uploaded.json()["document"]["id"])
+
+        document_ir = DocumentIR(
+            parser_id="inspector-test",
+            source_filename="inspect.txt",
+            media_type="text/plain",
+            elements=[
+                DocumentElement(
+                    id="e000000",
+                    kind=ElementKind.PARAGRAPH,
+                    order=0,
+                    text="Inspector source",
+                )
+            ],
+        )
+        chunk_plan = build_chunk_plan(document_ir, chunk_size=500, overlap=50)
+        quality = evaluate_ingestion_quality(document_ir, chunk_plan)
+        files = KnowledgeFileStorage(tmp_path / "files", max_upload_bytes=1024 * 1024)
+        files.store_document_ir(
+            workspace_id=workspace_id,
+            document_id=document_id,
+            payload=document_ir.model_dump_json(indent=2),
+        )
+        files.store_chunk_plan(
+            workspace_id=workspace_id,
+            document_id=document_id,
+            payload=json.dumps(chunk_plan.as_dict()),
+        )
+        files.store_quality_report(
+            workspace_id=workspace_id,
+            document_id=document_id,
+            payload=quality.model_dump_json(indent=2),
+        )
+
+        response = client.get(f"/api/v1/documents/{document_id}/inspector")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["overview"]["parser_id"] == "inspector-test"
+        assert body["overview"]["chunk_strategy"] == "structure-aware-v2"
+        assert body["structure"]["elements"][0]["kind"] == "paragraph"
+        assert body["quality"]["status"] == "pass"

@@ -14,6 +14,7 @@ class AppPaths:
     files_dir: Path
     artifacts_dir: Path
     vector_dir: Path
+    models_dir: Path
     logs_dir: Path
     runtime_dir: Path
 
@@ -31,6 +32,7 @@ class AppPaths:
             files_dir=root / "files",
             artifacts_dir=root / "artifacts",
             vector_dir=root / "vector",
+            models_dir=root / "models",
             logs_dir=root / "logs",
             runtime_dir=root / "runtime",
         )
@@ -43,6 +45,7 @@ class AppPaths:
             self.files_dir,
             self.artifacts_dir,
             self.vector_dir,
+            self.models_dir,
             self.logs_dir,
             self.runtime_dir,
         ):

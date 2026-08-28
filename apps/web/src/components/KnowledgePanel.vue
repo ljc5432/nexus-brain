@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 
+import DocumentInspectorPanel from "./DocumentInspector.vue";
 import { useKnowledgeStore } from "../stores/knowledge";
-import type { KnowledgeDocument } from "../types/knowledge";
+import type { DocumentInspector, KnowledgeDocument } from "../types/knowledge";
 
 const props = defineProps<{
   workspaceName: string | null;
@@ -13,6 +14,10 @@ const props = defineProps<{
 const knowledge = useKnowledgeStore();
 const fileInput = ref<HTMLInputElement | null>(null);
 const selectedFile = ref<File | null>(null);
+const inspectorOpen = ref(false);
+const inspectorLoading = ref(false);
+const inspectorData = ref<DocumentInspector | null>(null);
+const inspectorError = ref<string | null>(null);
 
 const maxUploadMb = computed(() => {
   const bytes = knowledge.uploadPolicy?.max_upload_bytes ?? 20 * 1024 * 1024;
@@ -54,6 +59,24 @@ async function retryDocument(documentId: string): Promise<void> {
   }
 }
 
+async function inspectDocument(documentId: string): Promise<void> {
+  inspectorOpen.value = true;
+  inspectorLoading.value = true;
+  inspectorData.value = null;
+  inspectorError.value = null;
+  try {
+    inspectorData.value = await knowledge.inspect(documentId);
+  } catch (reason) {
+    inspectorError.value = reason instanceof Error ? reason.message : String(reason);
+  } finally {
+    inspectorLoading.value = false;
+  }
+}
+
+function closeInspector(): void {
+  inspectorOpen.value = false;
+}
+
 function statusLabel(document: KnowledgeDocument): string {
   const job = knowledge.latestJobByDocument.get(document.id);
   if (!job) return document.status;
@@ -70,7 +93,7 @@ function statusLabel(document: KnowledgeDocument): string {
       <div>
         <p class="eyebrow">KNOWLEDGE INGESTION</p>
         <h2>{{ workspaceName || "No active workspace" }}</h2>
-        <p class="muted">TXT, Markdown and text-based PDF → durable job → chunks → embeddings → Qdrant.</p>
+        <p class="muted">TXT, Markdown, advanced PDF, DOCX and XLSX → Document IR → chunks → embeddings → Qdrant.</p>
       </div>
       <button type="button" class="secondary" :disabled="knowledge.loading" @click="knowledge.refresh">
         Refresh
@@ -96,9 +119,9 @@ function statusLabel(document: KnowledgeDocument): string {
       <div class="upload-card">
         <div>
           <strong>Import a document</strong>
-          <p class="muted">Allowed: .txt, .md, .pdf · max {{ maxUploadMb }} MB</p>
+          <p class="muted">Allowed: .txt, .md, .pdf, .docx, .xlsx · max {{ maxUploadMb }} MB</p>
         </div>
-        <input ref="fileInput" type="file" accept=".txt,.md,.pdf,text/plain,text/markdown,application/pdf" @change="chooseFile" />
+        <input ref="fileInput" type="file" accept=".txt,.md,.pdf,.docx,.xlsx,text/plain,text/markdown,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" @change="chooseFile" />
         <button type="button" :disabled="!selectedFile || knowledge.uploading" @click="upload">
           {{ knowledge.uploading ? "Uploading…" : "Upload & ingest" }}
         </button>
@@ -123,6 +146,14 @@ function statusLabel(document: KnowledgeDocument): string {
           </div>
           <div class="document-actions">
             <button
+              v-if="!['pending', 'delete_pending'].includes(document.status)"
+              type="button"
+              class="secondary small"
+              @click="inspectDocument(document.id)"
+            >
+              Inspect
+            </button>
+            <button
               v-if="knowledge.latestJobByDocument.get(document.id)?.status === 'failed'"
               type="button"
               class="secondary small"
@@ -145,5 +176,13 @@ function statusLabel(document: KnowledgeDocument): string {
     </template>
 
     <p v-if="knowledge.error" class="error">{{ knowledge.error }}</p>
+
+    <DocumentInspectorPanel
+      :open="inspectorOpen"
+      :loading="inspectorLoading"
+      :inspector="inspectorData"
+      :error="inspectorError"
+      @close="closeInspector"
+    />
   </section>
 </template>

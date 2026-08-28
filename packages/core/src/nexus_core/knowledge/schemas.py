@@ -5,6 +5,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from nexus_core.knowledge.document_ir import DocumentIR
+from nexus_core.knowledge.quality import IngestionQualityReport
+
 DocumentStatus = Literal[
     "pending",
     "processing",
@@ -111,3 +114,31 @@ class KnowledgeStatusRead(BaseModel):
 class UploadPolicyRead(BaseModel):
     allowed_extensions: list[str]
     max_upload_bytes: int = Field(gt=0)
+
+
+class DocumentInspectorOverviewRead(BaseModel):
+    document_id: str
+    workspace_id: str
+    title: str
+    original_filename: str
+    media_type: str
+    status: DocumentStatus
+    parser_id: str
+    document_ir_schema: str
+    chunk_plan_schema: str
+    chunk_strategy: str
+    chunk_count: int
+    indexed_chunk_count: int
+    embedding_model_id: str | None
+    embedding_dimensions: int | None
+    page_count: int
+    sheet_count: int
+    ocr_used: bool
+    ingestion_duration_ms: int | None = Field(default=None, ge=0)
+
+
+class DocumentInspectorRead(BaseModel):
+    overview: DocumentInspectorOverviewRead
+    structure: DocumentIR
+    chunk_plan: dict[str, object]
+    quality: IngestionQualityReport

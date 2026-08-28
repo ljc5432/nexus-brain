@@ -5,20 +5,27 @@ import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
+from time import perf_counter
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from sqlalchemy.orm import Session
 
 from nexus_core.errors import ApiError
-from nexus_core.knowledge.chunker import TextChunk, chunk_text
+from nexus_core.knowledge.document_ir import DocumentIR
 from nexus_core.knowledge.errors import IngestionError
 from nexus_core.knowledge.file_storage import KnowledgeFileStorage
+from nexus_core.knowledge.quality import evaluate_ingestion_quality
 from nexus_core.knowledge.repository import (
     DocumentChunkRepository,
     DocumentFileRepository,
     DocumentRepository,
     IngestionJobRepository,
     JobAttemptRepository,
+)
+from nexus_core.knowledge.structured_chunker import (
+    ChunkPlan,
+    StructuredChunk,
+    build_chunk_plan,
 )
 from nexus_core.knowledge.vector_index import VectorIndex, VectorPoint, collection_name_for_model
 from nexus_core.model_gateway.runtime import ModelGatewayRuntime
@@ -178,29 +185,56 @@ class IngestionProcessor:
                 message="The stored source file cannot be found.",
             ) from error
 
-        # Import here so pypdf initialization is paid only by actual ingestion jobs.
-        from nexus_core.knowledge.parser import parse_document
+        # Import here so parser initialization is paid only by actual ingestion jobs.
+        from nexus_core.knowledge.parser import parse_document_ir
 
-        text = parse_document(filename, content)
+        parsing_started = perf_counter()
+        document_ir = parse_document_ir(filename, content)
+        parsing_ms = round((perf_counter() - parsing_started) * 1000)
+        self.files.store_document_ir(
+            workspace_id=workspace_id,
+            document_id=document_id,
+            payload=document_ir.model_dump_json(indent=2),
+        )
         self._set_stage(job_id, "chunking", 25)
-        pieces = chunk_text(
-            text,
+        chunking_started = perf_counter()
+        chunk_plan = build_chunk_plan(
+            document_ir,
             chunk_size=self.config.chunk_size_chars,
             overlap=self.config.chunk_overlap_chars,
         )
-        if not pieces:
+        chunking_ms = round((perf_counter() - chunking_started) * 1000)
+        if not chunk_plan.chunks:
             raise IngestionError(
                 code="DOCUMENT_HAS_NO_TEXT",
                 message="No chunks could be produced from the document.",
             )
+        self.files.store_chunk_plan(
+            workspace_id=workspace_id,
+            document_id=document_id,
+            payload=json.dumps(chunk_plan.as_dict(), indent=2, sort_keys=True),
+        )
+        quality_report = evaluate_ingestion_quality(
+            document_ir,
+            chunk_plan,
+            parsing_ms=parsing_ms,
+            chunking_ms=chunking_ms,
+        )
+        self.files.store_quality_report(
+            workspace_id=workspace_id,
+            document_id=document_id,
+            payload=quality_report.model_dump_json(indent=2),
+        )
 
         model_id = self._default_embedding_model_id()
         collection = collection_name_for_model(model_id)
         chunk_models = self._persist_chunks(
             document_id=document_id,
             workspace_id=workspace_id,
-            pieces=pieces,
+            pieces=list(chunk_plan.chunks),
             embedding_model_id=model_id,
+            document_ir=document_ir,
+            chunk_plan=chunk_plan,
         )
 
         self._set_stage(job_id, "embedding", 40)
@@ -231,20 +265,27 @@ class IngestionProcessor:
 
         self._set_stage(job_id, "indexing", 70)
         await self.vector_index.ensure_collection(collection, dimensions)
-        points = [
-            VectorPoint(
-                id=chunk.id,
-                vector=vector,
-                payload={
-                    "workspace_id": chunk.workspace_id,
-                    "document_id": chunk.document_id,
-                    "chunk_id": chunk.id,
-                    "chunk_index": chunk.chunk_index,
-                    "content_hash": chunk.content_hash,
-                },
+        points: list[VectorPoint] = []
+        for chunk, vector in zip(chunk_models, vectors, strict=True):
+            metadata = json.loads(chunk.metadata_json or "{}")
+            points.append(
+                VectorPoint(
+                    id=chunk.id,
+                    vector=vector,
+                    payload={
+                        "workspace_id": chunk.workspace_id,
+                        "document_id": chunk.document_id,
+                        "chunk_id": chunk.id,
+                        "chunk_index": chunk.chunk_index,
+                        "content_hash": chunk.content_hash,
+                        "parent_key": metadata.get("parent_key"),
+                        "heading_path": metadata.get("heading_path", []),
+                        "pages": metadata.get("pages", []),
+                        "sheets": metadata.get("sheets", []),
+                        "cell_ranges": metadata.get("cell_ranges", []),
+                    },
+                )
             )
-            for chunk, vector in zip(chunk_models, vectors, strict=True)
-        ]
         for start in range(0, len(points), 64):
             await self.vector_index.upsert(collection, points[start : start + 64])
 
@@ -277,9 +318,22 @@ class IngestionProcessor:
             file_record = DocumentFileRepository(session).get_for_document(document.id)
             collection = document.qdrant_collection
             document_id = document.id
+            workspace_id = document.workspace_id
 
         if collection:
             await self.vector_index.delete_document(collection, document_id)
+        self.files.delete_document_ir(
+            workspace_id=workspace_id,
+            document_id=document_id,
+        )
+        self.files.delete_chunk_plan(
+            workspace_id=workspace_id,
+            document_id=document_id,
+        )
+        self.files.delete_quality_report(
+            workspace_id=workspace_id,
+            document_id=document_id,
+        )
         if file_record is not None:
             self.files.delete(file_record.storage_relpath)
 
@@ -322,8 +376,10 @@ class IngestionProcessor:
         *,
         document_id: str,
         workspace_id: str,
-        pieces: list[TextChunk],
+        pieces: list[StructuredChunk],
         embedding_model_id: str,
+        document_ir: DocumentIR,
+        chunk_plan: ChunkPlan,
     ) -> list[DocumentChunkModel]:
         now = utc_now()
         models = [
@@ -335,7 +391,31 @@ class IngestionProcessor:
                 text=piece.text,
                 content_hash=hashlib.sha256(piece.text.encode("utf-8")).hexdigest(),
                 char_count=len(piece.text),
-                metadata_json=json.dumps({"source": "s4", "chunk_index": piece.index}),
+                metadata_json=json.dumps(
+                    {
+                        "source": "s4.5-phase2",
+                        "chunk_index": piece.index,
+                        "document_ir_schema": document_ir.schema_version,
+                        "chunk_plan_schema": chunk_plan.schema_version,
+                        "chunk_strategy": chunk_plan.strategy_id,
+                        "parser_id": document_ir.parser_id,
+                        "element_counts": document_ir.element_counts(),
+                        "element_ids": list(piece.provenance.element_ids),
+                        "element_orders": list(piece.provenance.element_orders),
+                        "element_kinds": list(piece.provenance.element_kinds),
+                        "pages": list(piece.provenance.pages),
+                        "sheets": list(piece.provenance.sheets),
+                        "cell_ranges": list(piece.provenance.cell_ranges),
+                        "start_line": piece.provenance.start_line,
+                        "end_line": piece.provenance.end_line,
+                        "heading_path": list(piece.provenance.heading_path),
+                        "context_element_ids": list(piece.provenance.context_element_ids),
+                        "parent_key": piece.provenance.parent_key,
+                        "split_element": piece.provenance.split_element,
+                        "quality_heuristic_score": (chunk_plan.quality.heuristic_score),
+                    },
+                    sort_keys=True,
+                ),
                 created_at=now,
                 updated_at=now,
             )
