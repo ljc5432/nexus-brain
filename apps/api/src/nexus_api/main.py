@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import platform
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -12,19 +13,29 @@ from nexus_core.http_middleware import RequestContextMiddleware
 from nexus_core.knowledge.vector_index import QdrantVectorIndex
 from nexus_core.logging import configure_logging
 from nexus_core.model_gateway import CredentialStore, ModelGatewayRuntime
+from nexus_core.observability import record_event
+from nexus_core.observability.retention import (
+    DEFAULT_CLEANUP_INTERVAL_SECONDS,
+    DEFAULT_DIAGNOSTICS_MAX_EXPORTS,
+    DEFAULT_DIAGNOSTICS_RETENTION_DAYS,
+    DEFAULT_LOG_RETENTION_DAYS,
+    cleanup_observability_storage,
+)
 from nexus_core.runtime_auth import require_runtime_token, runtime_token_header
 from nexus_core.storage import StorageRuntime
 
 from nexus_api.dependencies import require_product_runtime_token
 from nexus_api.routes.assistant import router as assistant_router
+from nexus_api.routes.diagnostics import router as diagnostics_router
 from nexus_api.routes.knowledge import router as knowledge_router
+from nexus_api.routes.memory import router as memory_router
 from nexus_api.routes.model_gateway import router as model_gateway_router
 from nexus_api.routes.models import router as models_router
 from nexus_api.routes.retrieval import router as retrieval_router
 from nexus_api.routes.storage import router as storage_router
 from nexus_api.routes.workspaces import router as workspace_router
 
-APP_VERSION = "0.5.0"
+APP_VERSION = "0.7.0"
 ShutdownCallback = Callable[[], None]
 
 
@@ -35,7 +46,7 @@ def create_app(
     credential_store: CredentialStore | None = None,
     model_http_client: httpx.AsyncClient | None = None,
 ) -> FastAPI:
-    """Create the FastAPI sidecar with S5B Workspace Assistant infrastructure.
+    """Create the FastAPI sidecar with S7 adaptive memory and bounded context.
 
     SQLite remains the business source of truth, Qdrant remains a rebuildable retrieval index, and
     provider credentials stay in the operating-system credential store. Injected test hooks keep
@@ -44,13 +55,12 @@ def create_app(
     """
 
     resolved = settings or get_settings()
-    configure_logging(resolved.log_level)
+    paths = resolved.app_paths()
+    paths.ensure()
+    configure_logging(resolved.log_level, service="api", logs_dir=paths.logs_dir)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        paths = resolved.app_paths()
-        paths.ensure()
-
         probe = paths.runtime_dir / "api-readiness.probe"
         probe.write_text("ready", encoding="utf-8")
         probe.unlink(missing_ok=True)
@@ -62,6 +72,50 @@ def create_app(
             http_client=model_http_client,
         )
         vector_index = QdrantVectorIndex(resolved.qdrant_url) if resolved.qdrant_url else None
+
+        def cleanup_observability_files() -> None:
+            try:
+                report = cleanup_observability_storage(
+                    logs_dir=paths.logs_dir,
+                    diagnostics_dir=paths.diagnostics_dir,
+                    log_retention_days=DEFAULT_LOG_RETENTION_DAYS,
+                    diagnostics_retention_days=DEFAULT_DIAGNOSTICS_RETENTION_DAYS,
+                    diagnostics_max_exports=DEFAULT_DIAGNOSTICS_MAX_EXPORTS,
+                )
+            except OSError:
+                record_event(
+                    "observability.cleanup.failed",
+                    component="observability",
+                    status="failed",
+                    error_code="OBSERVABILITY_CLEANUP_FAILED",
+                    retryable=True,
+                )
+                return
+            record_event(
+                "observability.cleanup.completed",
+                component="observability",
+                attributes={
+                    "removed_log_files": report.removed_log_files,
+                    "removed_diagnostic_exports": report.removed_diagnostic_exports,
+                    "reclaimed_bytes": report.reclaimed_bytes,
+                    "log_retention_days": DEFAULT_LOG_RETENTION_DAYS,
+                    "diagnostics_retention_days": DEFAULT_DIAGNOSTICS_RETENTION_DAYS,
+                    "diagnostics_max_exports": DEFAULT_DIAGNOSTICS_MAX_EXPORTS,
+                },
+            )
+
+        cleanup_observability_files()
+
+        async def retention_loop() -> None:
+            while True:
+                await asyncio.sleep(DEFAULT_CLEANUP_INTERVAL_SECONDS)
+                cleanup_observability_files()
+
+        retention_task = asyncio.create_task(
+            retention_loop(),
+            name="observability-retention",
+        )
+
         app.state.storage = storage
         app.state.model_runtime = model_runtime
         app.state.vector_index = vector_index
@@ -70,6 +124,8 @@ def create_app(
             yield
         finally:
             app.state.ready = False
+            retention_task.cancel()
+            await asyncio.gather(retention_task, return_exceptions=True)
             if vector_index is not None:
                 await vector_index.close()
             await model_runtime.close()
@@ -96,6 +152,8 @@ def create_app(
     app.include_router(knowledge_router, dependencies=product_dependencies)
     app.include_router(retrieval_router, dependencies=product_dependencies)
     app.include_router(assistant_router, dependencies=product_dependencies)
+    app.include_router(memory_router, dependencies=product_dependencies)
+    app.include_router(diagnostics_router, dependencies=product_dependencies)
 
     @app.get("/health/live", tags=["runtime"])
     async def health_live() -> dict[str, str]:
@@ -139,7 +197,7 @@ def create_app(
 
     @app.get("/foundation", tags=["foundation"])
     async def foundation() -> dict[str, str]:
-        return {"status": "ok", "profile": resolved.profile, "stage": "S5B"}
+        return {"status": "ok", "profile": resolved.profile, "stage": "S7"}
 
     return app
 

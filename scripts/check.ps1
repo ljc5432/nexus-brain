@@ -30,5 +30,5 @@ Invoke-Step "desktop cargo tests" { corepack pnpm --dir apps/desktop run test }
 Invoke-Step "Qdrant version" { & $Qdrant --version }
 
 Write-Host ""
-Write-Host "G5A AUTOMATED CHECKS PASS" -ForegroundColor Green
-Write-Host "Manual gate remains: verify Dense + FTS5 retrieval, RRF trace, context assembly, workspace isolation, and run the Golden Query benchmark (Recall@5 >= 85%)."
+Write-Host "S7 AUTOMATED CHECKS PASS" -ForegroundColor Green
+Write-Host "Manual G7 gate remains: verify five-turn rollups, candidate confirmation safety, scope isolation, edit/supersede/delete behavior, bounded context, memory observability, and S4.5-S6 regression."

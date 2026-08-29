@@ -16,6 +16,7 @@ class AppPaths:
     vector_dir: Path
     models_dir: Path
     logs_dir: Path
+    diagnostics_dir: Path
     runtime_dir: Path
 
     @classmethod
@@ -34,6 +35,7 @@ class AppPaths:
             vector_dir=root / "vector",
             models_dir=root / "models",
             logs_dir=root / "logs",
+            diagnostics_dir=root / "diagnostics",
             runtime_dir=root / "runtime",
         )
 
@@ -47,6 +49,7 @@ class AppPaths:
             self.vector_dir,
             self.models_dir,
             self.logs_dir,
+            self.diagnostics_dir,
             self.runtime_dir,
         ):
             directory.mkdir(parents=True, exist_ok=True)

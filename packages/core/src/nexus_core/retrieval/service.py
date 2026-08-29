@@ -13,6 +13,7 @@ from nexus_core.knowledge.repository import DocumentChunkRepository, DocumentRep
 from nexus_core.knowledge.vector_index import VectorIndex
 from nexus_core.model_gateway.runtime import ModelGatewayRuntime
 from nexus_core.model_gateway.service import ModelService
+from nexus_core.observability import record_event
 from nexus_core.retrieval.context import assemble_context
 from nexus_core.retrieval.evaluation import evaluate_retrieval_case, summarize_benchmark
 from nexus_core.retrieval.fusion import reciprocal_rank_fusion
@@ -180,7 +181,7 @@ class RetrievalService:
         )
         context_ms = _elapsed_ms(context_started)
         total_ms = _elapsed_ms(started)
-        return RetrievalResponse(
+        response = RetrievalResponse(
             query=request.query,
             workspace_id=request.workspace_id,
             hits=final_hits,
@@ -202,6 +203,28 @@ class RetrievalService:
                 warnings=warnings,
             ),
         )
+        record_event(
+            "retrieval.completed",
+            component="retrieval",
+            status="degraded" if dense_error_code else "ok",
+            duration_ms=total_ms,
+            metric="retrieval",
+            workspace_id=request.workspace_id,
+            attributes={
+                "query_chars": len(request.query),
+                "dense_candidates": len(dense_ids),
+                "lexical_candidates": len(lexical_ids),
+                "fused_candidates": len(fused),
+                "final_candidates": len(final_hits),
+                "dense_ms": dense_ms,
+                "lexical_ms": lexical_ms,
+                "fusion_ms": fusion_ms,
+                "rerank_ms": rerank_ms,
+                "context_ms": context_ms,
+                "dense_error_code": dense_error_code,
+            },
+        )
+        return response
 
     async def benchmark(
         self,

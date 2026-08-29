@@ -9,7 +9,9 @@ from nexus_core.config import Settings
 from nexus_core.errors import ApiError
 from nexus_core.knowledge.service import KnowledgeService
 from nexus_core.knowledge.vector_index import QdrantVectorIndex
+from nexus_core.memory.service import MemoryService
 from nexus_core.model_gateway import ModelGatewayRuntime, ModelService
+from nexus_core.observability import DiagnosticsService
 from nexus_core.retrieval.service import ModelGatewayQueryEmbedder, RetrievalService
 from nexus_core.runtime_auth import require_runtime_token
 from nexus_core.storage import StorageRuntime
@@ -55,6 +57,17 @@ def require_product_runtime_token(
             ) from error
 
 
+def get_diagnostics_service(request: Request) -> DiagnosticsService:
+    settings = getattr(request.app.state, "settings", None)
+    if not isinstance(settings, Settings):
+        raise RuntimeError("application settings are not initialized")
+    paths = settings.app_paths()
+    return DiagnosticsService(
+        logs_dir=paths.logs_dir,
+        diagnostics_dir=paths.diagnostics_dir,
+    )
+
+
 def get_session(storage: Annotated[StorageRuntime, Depends(get_storage)]) -> Iterator[Session]:
     # A short-lived Session is created per HTTP request. Services own commit/rollback boundaries;
     # this dependency only owns open/close lifecycle.
@@ -90,6 +103,13 @@ def get_model_service(
     return ModelService(session, runtime)
 
 
+def get_memory_service(
+    session: Annotated[Session, Depends(get_session)],
+    models: Annotated[ModelService, Depends(get_model_service)],
+) -> MemoryService:
+    return MemoryService(session, models=models)
+
+
 def get_retrieval_service(
     request: Request,
     session: Annotated[Session, Depends(get_session)],
@@ -109,8 +129,9 @@ def get_assistant_service(
     session: Annotated[Session, Depends(get_session)],
     retrieval: Annotated[RetrievalService, Depends(get_retrieval_service)],
     models: Annotated[ModelService, Depends(get_model_service)],
+    memory: Annotated[MemoryService, Depends(get_memory_service)],
 ) -> AssistantService:
-    return AssistantService(session, retrieval=retrieval, models=models)
+    return AssistantService(session, retrieval=retrieval, models=models, memory=memory)
 
 
 StorageDependency = Annotated[StorageRuntime, Depends(get_storage)]
@@ -118,4 +139,7 @@ WorkspaceServiceDependency = Annotated[WorkspaceService, Depends(get_workspace_s
 ModelServiceDependency = Annotated[ModelService, Depends(get_model_service)]
 KnowledgeServiceDependency = Annotated[KnowledgeService, Depends(get_knowledge_service)]
 RetrievalServiceDependency = Annotated[RetrievalService, Depends(get_retrieval_service)]
+MemoryServiceDependency = Annotated[MemoryService, Depends(get_memory_service)]
 AssistantServiceDependency = Annotated[AssistantService, Depends(get_assistant_service)]
+
+DiagnosticsServiceDependency = Annotated[DiagnosticsService, Depends(get_diagnostics_service)]

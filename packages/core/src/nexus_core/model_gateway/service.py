@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from time import perf_counter
 from typing import cast
 from uuid import uuid4
 
@@ -35,7 +36,12 @@ from nexus_core.model_gateway.schemas import (
     ProviderUpdate,
     StreamEvent,
 )
+from nexus_core.observability import record_event
 from nexus_core.storage.models import ModelProfileModel, ModelProviderModel, utc_now
+
+
+def _elapsed_ms(started: float) -> int:
+    return max(0, round((perf_counter() - started) * 1000))
 
 
 def normalized_name_key(value: str) -> str:
@@ -284,29 +290,77 @@ class ModelService:
         )
 
     async def generate(self, payload: GenerationRequest) -> GenerationRead:
+        started = perf_counter()
         target = self._target_for_model(payload.model_id, capability="generation")
         try:
-            return await self.runtime.gateway.generate(
+            result = await self.runtime.gateway.generate(
                 target,
                 input_text=payload.input,
                 max_output_tokens=payload.max_output_tokens,
                 temperature=payload.temperature,
             )
         except ModelGatewayError as error:
+            record_event(
+                "model.generate.failed",
+                component="model_gateway",
+                status="failed",
+                duration_ms=_elapsed_ms(started),
+                metric="model.generate",
+                error_code=error.code,
+                attributes={"model_id": payload.model_id, "input_chars": len(payload.input)},
+            )
             raise self._api_error(error) from error
+        record_event(
+            "model.generate.completed",
+            component="model_gateway",
+            duration_ms=_elapsed_ms(started),
+            metric="model.generate",
+            attributes={"model_id": payload.model_id, "input_chars": len(payload.input)},
+        )
+        return result
 
     async def embed(self, model_id: str, inputs: list[str]) -> EmbeddingRead:
+        started = perf_counter()
         target = self._target_for_model(model_id, capability="embedding")
+        input_chars = sum(len(item) for item in inputs)
         try:
             vectors, usage = await self.runtime.gateway.embed(target, inputs=inputs)
         except ModelGatewayError as error:
+            record_event(
+                "model.embed.failed",
+                component="model_gateway",
+                status="failed",
+                duration_ms=_elapsed_ms(started),
+                metric="model.embed",
+                error_code=error.code,
+                attributes={
+                    "model_id": model_id,
+                    "input_count": len(inputs),
+                    "input_chars": input_chars,
+                },
+            )
             raise self._api_error(error) from error
+        record_event(
+            "model.embed.completed",
+            component="model_gateway",
+            duration_ms=_elapsed_ms(started),
+            metric="model.embed",
+            attributes={
+                "model_id": model_id,
+                "input_count": len(inputs),
+                "input_chars": input_chars,
+                "vector_count": len(vectors),
+            },
+        )
         return EmbeddingRead(vectors=vectors, usage=usage)
 
     async def stream(self, payload: GenerationRequest) -> AsyncIterator[StreamEvent]:
         # Once a streaming HTTP response starts, changing its status code is no longer possible.
         # Therefore stream failures are normalized into explicit error events instead of abruptly
         # terminating the transport with provider-specific exceptions.
+        started = perf_counter()
+        first_delta_ms: int | None = None
+        error_code: str | None = None
         try:
             target = self._target_for_model(payload.model_id, capability="streaming")
             async for event in self.runtime.gateway.stream(
@@ -315,11 +369,31 @@ class ModelService:
                 max_output_tokens=payload.max_output_tokens,
                 temperature=payload.temperature,
             ):
+                if event.type == "delta" and event.delta and first_delta_ms is None:
+                    first_delta_ms = _elapsed_ms(started)
+                if event.type == "error":
+                    error_code = event.code or "MODEL_STREAM_FAILED"
                 yield event
         except ApiError as error:
+            error_code = error.code
             yield StreamEvent(type="error", code=error.code, message=error.message)
         except ModelGatewayError as error:
+            error_code = error.code
             yield StreamEvent(type="error", code=error.code, message=error.message)
+        finally:
+            record_event(
+                "model.stream.failed" if error_code else "model.stream.completed",
+                component="model_gateway",
+                status="failed" if error_code else "ok",
+                duration_ms=_elapsed_ms(started),
+                metric="model.stream",
+                error_code=error_code,
+                attributes={
+                    "model_id": payload.model_id,
+                    "input_chars": len(payload.input),
+                    "ttft_ms": first_delta_ms,
+                },
+            )
 
     def _clear_defaults_for_provider(self, provider_id: str) -> None:
         state = self.settings.state()

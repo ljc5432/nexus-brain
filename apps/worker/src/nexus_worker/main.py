@@ -17,7 +17,7 @@ from nexus_core.model_gateway import ModelGatewayRuntime
 from nexus_core.runtime_auth import require_runtime_token, runtime_token_header
 from nexus_core.storage import StorageRuntime
 
-APP_VERSION = "0.4.0"
+APP_VERSION = "0.6.0"
 ShutdownCallback = Callable[[], None]
 
 
@@ -35,12 +35,12 @@ def create_worker_app(
     """
 
     resolved = settings or get_settings()
-    configure_logging(resolved.log_level)
+    paths = resolved.app_paths()
+    paths.ensure()
+    configure_logging(resolved.log_level, service="worker", logs_dir=paths.logs_dir)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        paths = resolved.app_paths()
-        paths.ensure()
         app.state.ready = False
         app.state.heartbeat = asyncio.get_running_loop().time()
         app.state.ingestion_enabled = resolved.qdrant_url is not None

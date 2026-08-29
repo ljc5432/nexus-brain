@@ -30,6 +30,15 @@ from nexus_core.knowledge.structured_chunker import (
 from nexus_core.knowledge.vector_index import VectorIndex, VectorPoint, collection_name_for_model
 from nexus_core.model_gateway.runtime import ModelGatewayRuntime
 from nexus_core.model_gateway.service import ModelService
+from nexus_core.observability import record_event
+from nexus_core.request_context import (
+    bind_operation_id,
+    bind_run_id,
+    bind_trace_id,
+    reset_operation_id,
+    reset_run_id,
+    reset_trace_id,
+)
 from nexus_core.storage import StorageRuntime
 from nexus_core.storage.models import (
     DocumentChunkModel,
@@ -107,6 +116,10 @@ class IngestionProcessor:
             if job is None:
                 return False
             job_id = job.id
+            document_id = job.document_id
+            job_type = job.job_type
+            document = DocumentRepository(session).get(job.document_id)
+            workspace_id = document.workspace_id if document is not None else None
             attempt_no = JobAttemptRepository(session).next_attempt_no(job.id)
             attempt = IngestionJobAttemptModel(
                 id=str(uuid4()),
@@ -121,10 +134,25 @@ class IngestionProcessor:
             JobAttemptRepository(session).add(attempt)
             session.commit()
 
+        started = perf_counter()
+        run_token = bind_run_id(job_id)
+        trace_token = bind_trace_id(job_id)
+        operation_token = bind_operation_id(job_id)
+        error_code: str | None = None
+        retryable: bool | None = None
+        record_event(
+            "ingestion.started",
+            component="ingestion",
+            workspace_id=workspace_id,
+            document_id=document_id,
+            job_id=job_id,
+            operation_id=job_id,
+            attributes={"job_type": job_type, "attempt_no": attempt_no},
+        )
         try:
-            if job.job_type == "ingest":
+            if job_type == "ingest":
                 await self._process_ingest(job_id)
-            elif job.job_type == "delete":
+            elif job_type == "delete":
                 await self._process_delete(job_id)
             else:
                 raise IngestionError(
@@ -132,25 +160,49 @@ class IngestionProcessor:
                     message="The durable job has an unsupported type.",
                 )
         except IngestionError as error:
+            error_code = error.code
+            retryable = error.retryable
             await self._fail_job(job_id, error)
         except ApiError as error:
+            error_code = error.code
+            retryable = bool(error.details and error.details.get("retryable"))
             await self._fail_job(
                 job_id,
                 IngestionError(
                     code=error.code,
                     message=error.message,
-                    retryable=bool(error.details and error.details.get("retryable")),
+                    retryable=retryable,
                 ),
             )
         except Exception:
+            error_code = "INGESTION_INTERNAL_ERROR"
+            retryable = True
             await self._fail_job(
                 job_id,
                 IngestionError(
-                    code="INGESTION_INTERNAL_ERROR",
+                    code=error_code,
                     message="The ingestion worker encountered an internal error.",
                     retryable=True,
                 ),
             )
+        finally:
+            record_event(
+                "ingestion.failed" if error_code else "ingestion.completed",
+                component="ingestion",
+                status="failed" if error_code else "ok",
+                duration_ms=_elapsed_ms(started),
+                metric="ingestion",
+                error_code=error_code,
+                retryable=retryable,
+                workspace_id=workspace_id,
+                document_id=document_id,
+                job_id=job_id,
+                operation_id=job_id,
+                attributes={"job_type": job_type, "attempt_no": attempt_no},
+            )
+            reset_operation_id(operation_token)
+            reset_trace_id(trace_token)
+            reset_run_id(run_token)
         return True
 
     async def _process_ingest(self, job_id: str) -> None:
@@ -191,6 +243,16 @@ class IngestionProcessor:
         parsing_started = perf_counter()
         document_ir = parse_document_ir(filename, content)
         parsing_ms = round((perf_counter() - parsing_started) * 1000)
+        record_event(
+            "ingestion.parsing.completed",
+            component="ingestion",
+            duration_ms=parsing_ms,
+            metric="ingestion.parsing",
+            workspace_id=workspace_id,
+            document_id=document_id,
+            job_id=job_id,
+            attributes={"parser_id": document_ir.parser_id},
+        )
         self.files.store_document_ir(
             workspace_id=workspace_id,
             document_id=document_id,
@@ -204,6 +266,16 @@ class IngestionProcessor:
             overlap=self.config.chunk_overlap_chars,
         )
         chunking_ms = round((perf_counter() - chunking_started) * 1000)
+        record_event(
+            "ingestion.chunking.completed",
+            component="ingestion",
+            duration_ms=chunking_ms,
+            metric="ingestion.chunking",
+            workspace_id=workspace_id,
+            document_id=document_id,
+            job_id=job_id,
+            attributes={"chunk_count": len(chunk_plan.chunks)},
+        )
         if not chunk_plan.chunks:
             raise IngestionError(
                 code="DOCUMENT_HAS_NO_TEXT",
@@ -238,6 +310,7 @@ class IngestionProcessor:
         )
 
         self._set_stage(job_id, "embedding", 40)
+        embedding_started = perf_counter()
         vectors: list[list[float]] = []
         for start in range(0, len(chunk_models), self.config.embedding_batch_size):
             batch = chunk_models[start : start + self.config.embedding_batch_size]
@@ -257,6 +330,22 @@ class IngestionProcessor:
                 message="The embedding provider returned no usable vectors.",
             )
         dimensions = len(vectors[0])
+        embedding_ms = _elapsed_ms(embedding_started)
+        record_event(
+            "ingestion.embedding.completed",
+            component="ingestion",
+            duration_ms=embedding_ms,
+            metric="ingestion.embedding",
+            workspace_id=workspace_id,
+            document_id=document_id,
+            job_id=job_id,
+            attributes={
+                "chunk_count": len(chunk_models),
+                "vector_count": len(vectors),
+                "dimensions": dimensions,
+                "model_id": model_id,
+            },
+        )
         if any(len(vector) != dimensions for vector in vectors):
             raise IngestionError(
                 code="EMBEDDING_DIMENSION_INCONSISTENT",
@@ -264,6 +353,7 @@ class IngestionProcessor:
             )
 
         self._set_stage(job_id, "indexing", 70)
+        indexing_started = perf_counter()
         await self.vector_index.ensure_collection(collection, dimensions)
         points: list[VectorPoint] = []
         for chunk, vector in zip(chunk_models, vectors, strict=True):
@@ -288,6 +378,16 @@ class IngestionProcessor:
             )
         for start in range(0, len(points), 64):
             await self.vector_index.upsert(collection, points[start : start + 64])
+        record_event(
+            "ingestion.indexing.completed",
+            component="ingestion",
+            duration_ms=_elapsed_ms(indexing_started),
+            metric="ingestion.indexing",
+            workspace_id=workspace_id,
+            document_id=document_id,
+            job_id=job_id,
+            attributes={"point_count": len(points), "collection": collection},
+        )
 
         self._set_stage(job_id, "finalizing", 95)
         now = utc_now()
@@ -508,3 +608,7 @@ class IngestionProcessor:
                 message="Ingestion job does not exist.",
             )
         return job
+
+
+def _elapsed_ms(started: float) -> int:
+    return max(0, round((perf_counter() - started) * 1000))

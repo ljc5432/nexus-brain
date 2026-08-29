@@ -7,6 +7,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from nexus_core.observability import record_event
 from nexus_core.request_context import get_request_id, get_run_id
 
 
@@ -74,6 +75,14 @@ def install_exception_handlers(app: FastAPI) -> None:
         request: Request,
         exc: ApiError,
     ) -> JSONResponse:
+        record_event(
+            "api.error",
+            component="api",
+            status="failed",
+            error_code=exc.code,
+            retryable=bool(exc.details and exc.details.get("retryable")),
+            attributes={"status_code": exc.status_code},
+        )
         return _response(
             request,
             status_code=exc.status_code,
@@ -87,6 +96,14 @@ def install_exception_handlers(app: FastAPI) -> None:
         request: Request,
         _: Exception,
     ) -> JSONResponse:
+        record_event(
+            "api.error",
+            component="api",
+            status="failed",
+            error_code="INTERNAL_ERROR",
+            retryable=False,
+            attributes={"status_code": 500},
+        )
         return _response(
             request,
             status_code=500,

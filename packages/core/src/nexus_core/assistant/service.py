@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator
 from datetime import timedelta
+from time import perf_counter
 from typing import cast
 from uuid import uuid4
 
@@ -38,8 +39,10 @@ from nexus_core.assistant.schemas import (
 )
 from nexus_core.errors import ApiError
 from nexus_core.knowledge.repository import DocumentChunkRepository, DocumentRepository
+from nexus_core.memory.service import MemoryContext, MemoryService
 from nexus_core.model_gateway.schemas import GenerationRequest
 from nexus_core.model_gateway.service import ModelService
+from nexus_core.observability import record_event
 from nexus_core.retrieval.schemas import RetrievalRequest, RetrievalResponse
 from nexus_core.retrieval.service import RetrievalService
 from nexus_core.storage.models import (
@@ -65,10 +68,12 @@ class AssistantService:
         *,
         retrieval: RetrievalService,
         models: ModelService,
+        memory: MemoryService | None = None,
     ) -> None:
         self.session = session
         self.retrieval = retrieval
         self.models = models
+        self.memory = memory
         self.conversations = ConversationRepository(session)
         self.messages = ConversationMessageRepository(session)
         self.citations = MessageCitationRepository(session)
@@ -133,16 +138,46 @@ class AssistantService:
         conversation_id: str,
         payload: AssistantMessageRequest,
     ) -> AsyncIterator[AssistantStreamEvent]:
+        operation_started = perf_counter()
         conversation = self._require_conversation(conversation_id)
         recent_user_messages = self.messages.recent_user_contents(conversation.id, limit=4)
-        history = self.messages.recent_completed(conversation.id, limit=8)
         understanding = rewrite_query(payload.query, recent_user_messages)
+        memory_context = self._memory_context(
+            conversation_id=conversation.id,
+            workspace_id=conversation.workspace_id,
+            query=understanding.retrieval_query,
+        )
+        history = (
+            memory_context.recent_messages
+            if memory_context is not None
+            else self.messages.recent_completed(conversation.id, limit=10)
+        )
 
         user_message, assistant_message = self._create_turn(
             conversation,
             query=understanding.original_query,
             retrieval_query=understanding.retrieval_query,
             mode=payload.mode,
+        )
+        record_event(
+            "assistant.started",
+            component="assistant",
+            workspace_id=conversation.workspace_id,
+            conversation_id=conversation.id,
+            message_id=assistant_message.id,
+            operation_id=assistant_message.id,
+            attributes={
+                "mode": payload.mode,
+                "query_chars": len(understanding.original_query),
+                "used_history": understanding.used_history,
+                "memory_selected_count": (
+                    len(memory_context.selected_memory_ids) if memory_context is not None else 0
+                ),
+                "memory_chars": memory_context.memory_chars if memory_context is not None else 0,
+                "thread_summary_version": (
+                    memory_context.thread_summary_version if memory_context is not None else None
+                ),
+            },
         )
         yield AssistantStreamEvent(
             type="started",
@@ -160,7 +195,7 @@ class AssistantService:
                     dense_limit=20,
                     lexical_limit=20,
                     neighbor_window=1,
-                    max_context_chars=12_000,
+                    max_context_chars=8_000,
                 )
             )
             has_evidence, evidence_reason = _assess_workspace_evidence(retrieval)
@@ -211,6 +246,23 @@ class AssistantService:
                 assistant_message.updated_at = utc_now()
                 conversation.updated_at = assistant_message.updated_at
                 self.session.commit()
+                record_event(
+                    "assistant.no_evidence",
+                    component="assistant",
+                    status="no_evidence",
+                    duration_ms=_elapsed_ms(operation_started),
+                    metric="assistant",
+                    workspace_id=conversation.workspace_id,
+                    conversation_id=conversation.id,
+                    message_id=assistant_message.id,
+                    operation_id=assistant_message.id,
+                    attributes={
+                        "mode": payload.mode,
+                        "retrieval_ms": retrieval.trace.total_ms,
+                        "citation_count": 0,
+                    },
+                )
+                await self._maybe_rollup_memory(conversation)
                 yield AssistantStreamEvent(
                     type="no_evidence",
                     conversation_id=conversation.id,
@@ -232,15 +284,29 @@ class AssistantService:
                     mode=payload.mode,
                     history=history,
                     sources=sources,
+                    thread_summary=(
+                        memory_context.thread_summary if memory_context is not None else None
+                    ),
+                    memory_lines=(
+                        memory_context.memory_lines if memory_context is not None else []
+                    ),
                 )
                 if has_evidence
                 else build_model_only_prompt(
                     query=understanding.original_query,
                     history=history,
+                    thread_summary=(
+                        memory_context.thread_summary if memory_context is not None else None
+                    ),
+                    memory_lines=(
+                        memory_context.memory_lines if memory_context is not None else []
+                    ),
                 )
             )
 
             chunks: list[str] = []
+            generation_started = perf_counter()
+            first_delta_ms: int | None = None
             async for event in self.models.stream(
                 GenerationRequest(
                     model_id=generation_model_id,
@@ -250,6 +316,8 @@ class AssistantService:
                 )
             ):
                 if event.type == "delta" and event.delta:
+                    if first_delta_ms is None:
+                        first_delta_ms = _elapsed_ms(generation_started)
                     chunks.append(event.delta)
                     yield AssistantStreamEvent(
                         type="delta",
@@ -259,11 +327,31 @@ class AssistantService:
                         delta=event.delta,
                     )
                 elif event.type == "error":
+                    stream_error_code = event.code or "MODEL_STREAM_FAILED"
                     self._mark_failed(
                         assistant_message,
-                        code=event.code or "MODEL_STREAM_FAILED",
+                        code=stream_error_code,
                         content="".join(chunks),
                     )
+                    record_event(
+                        "assistant.failed",
+                        component="assistant",
+                        status="failed",
+                        duration_ms=_elapsed_ms(operation_started),
+                        metric="assistant",
+                        error_code=stream_error_code,
+                        workspace_id=conversation.workspace_id,
+                        conversation_id=conversation.id,
+                        message_id=assistant_message.id,
+                        operation_id=assistant_message.id,
+                        attributes={
+                            "mode": payload.mode,
+                            "retrieval_ms": retrieval.trace.total_ms,
+                            "model_ttft_ms": first_delta_ms,
+                            "generation_ms": _elapsed_ms(generation_started),
+                        },
+                    )
+                    await self._maybe_rollup_memory(conversation, allow_model=False)
                     yield AssistantStreamEvent(
                         type="error",
                         conversation_id=conversation.id,
@@ -293,6 +381,36 @@ class AssistantService:
                 final_answer=final_answer,
                 sources=used_sources,
             )
+            record_event(
+                "assistant.completed",
+                component="assistant",
+                duration_ms=_elapsed_ms(operation_started),
+                metric="assistant",
+                workspace_id=conversation.workspace_id,
+                conversation_id=conversation.id,
+                message_id=assistant_message.id,
+                operation_id=assistant_message.id,
+                attributes={
+                    "mode": payload.mode,
+                    "retrieval_ms": retrieval.trace.total_ms,
+                    "model_ttft_ms": first_delta_ms,
+                    "generation_ms": _elapsed_ms(generation_started),
+                    "citation_count": len(used_sources),
+                    "has_workspace_evidence": has_evidence,
+                    "memory_selected_count": (
+                        len(memory_context.selected_memory_ids) if memory_context is not None else 0
+                    ),
+                    "memory_chars": (
+                        memory_context.memory_chars if memory_context is not None else 0
+                    ),
+                    "thread_summary_version": (
+                        memory_context.thread_summary_version
+                        if memory_context is not None
+                        else None
+                    ),
+                },
+            )
+            await self._maybe_rollup_memory(conversation)
             yield AssistantStreamEvent(
                 type="completed",
                 conversation_id=conversation.id,
@@ -302,6 +420,20 @@ class AssistantService:
             )
         except ApiError as error:
             self._mark_failed(assistant_message, code=error.code)
+            record_event(
+                "assistant.failed",
+                component="assistant",
+                status="failed",
+                duration_ms=_elapsed_ms(operation_started),
+                metric="assistant",
+                error_code=error.code,
+                workspace_id=conversation.workspace_id,
+                conversation_id=conversation.id,
+                message_id=assistant_message.id,
+                operation_id=assistant_message.id,
+                attributes={"mode": payload.mode},
+            )
+            await self._maybe_rollup_memory(conversation, allow_model=False)
             yield AssistantStreamEvent(
                 type="error",
                 conversation_id=conversation.id,
@@ -313,6 +445,20 @@ class AssistantService:
         except Exception:
             # Streaming responses cannot safely switch HTTP status after bytes were emitted.
             self._mark_failed(assistant_message, code="ASSISTANT_INTERNAL_ERROR")
+            record_event(
+                "assistant.failed",
+                component="assistant",
+                status="failed",
+                duration_ms=_elapsed_ms(operation_started),
+                metric="assistant",
+                error_code="ASSISTANT_INTERNAL_ERROR",
+                workspace_id=conversation.workspace_id,
+                conversation_id=conversation.id,
+                message_id=assistant_message.id,
+                operation_id=assistant_message.id,
+                attributes={"mode": payload.mode},
+            )
+            await self._maybe_rollup_memory(conversation, allow_model=False)
             yield AssistantStreamEvent(
                 type="error",
                 conversation_id=conversation.id,
@@ -320,6 +466,48 @@ class AssistantService:
                 assistant_message_id=assistant_message.id,
                 code="ASSISTANT_INTERNAL_ERROR",
                 message_text="The assistant request failed.",
+            )
+
+    def _memory_context(
+        self,
+        *,
+        conversation_id: str,
+        workspace_id: str,
+        query: str,
+    ) -> MemoryContext | None:
+        if self.memory is None:
+            return None
+        return self.memory.context_for_query(
+            conversation_id=conversation_id,
+            workspace_id=workspace_id,
+            query=query,
+        )
+
+    async def _maybe_rollup_memory(
+        self,
+        conversation: ConversationModel,
+        *,
+        allow_model: bool = True,
+    ) -> None:
+        if self.memory is None:
+            return
+        try:
+            await self.memory.maybe_rollup(
+                conversation_id=conversation.id,
+                workspace_id=conversation.workspace_id,
+                allow_model=allow_model,
+            )
+        except Exception:
+            # Memory maintenance is best-effort and must never turn a successful foreground answer
+            # into a failed assistant response. The failure is observable without logging content.
+            record_event(
+                "memory.rollup.failed",
+                component="memory",
+                status="failed",
+                error_code="MEMORY_ROLLUP_FAILED",
+                retryable=True,
+                workspace_id=conversation.workspace_id,
+                conversation_id=conversation.id,
             )
 
     def _create_turn(
@@ -524,6 +712,10 @@ def _assess_workspace_evidence(retrieval: RetrievalResponse) -> tuple[bool, str]
     if dense_scores and max(dense_scores) >= _DENSE_EVIDENCE_FLOOR:
         return True, "dense-evidence"
     return False, "low-confidence-dense-only"
+
+
+def _elapsed_ms(started: float) -> int:
+    return max(0, round((perf_counter() - started) * 1000))
 
 
 def _normalize_title(value: str) -> str:
