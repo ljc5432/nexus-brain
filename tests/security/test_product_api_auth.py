@@ -19,6 +19,10 @@ def test_tauri_runtime_token_protects_product_api_but_not_health(tmp_path: Path)
         assert denied.status_code == 401
         assert denied.json()["error"]["code"] == "RUNTIME_AUTH_FAILED"
 
+        denied_research = client.get("/api/v1/research-runs?workspace_id=workspace-a")
+        assert denied_research.status_code == 401
+        assert denied_research.json()["error"]["code"] == "RUNTIME_AUTH_FAILED"
+
         allowed = client.get(
             "/api/v1/workspaces",
             headers={"X-Nexus-Runtime-Token": runtime_token},

@@ -62,16 +62,25 @@ class DiagnosticsService:
         *,
         event_limit: int = 500,
         operation_limit: int = 80,
+        correlation_id: str | None = None,
     ) -> DiagnosticsSnapshotRead:
         events = self.read_events(limit=event_limit)
-        operations = [
-            event
-            for event in events
-            if event.duration_ms is not None and event.event.endswith(_OPERATION_SUFFIXES)
-        ][:operation_limit]
+        detail_events = (
+            self.read_correlated_events(correlation_id, limit=event_limit)
+            if correlation_id is not None
+            else events
+        )
+        if correlation_id is not None:
+            operations = detail_events[:operation_limit]
+        else:
+            operations = [
+                event
+                for event in detail_events
+                if event.duration_ms is not None and event.event.endswith(_OPERATION_SUFFIXES)
+            ][:operation_limit]
         errors = [
             event
-            for event in events
+            for event in detail_events
             if event.status == "failed" or event.error_code is not None or event.level == "ERROR"
         ][:50]
         return DiagnosticsSnapshotRead(
@@ -85,7 +94,7 @@ class DiagnosticsService:
                 diagnostics_max_exports=self.diagnostics_max_exports,
                 cleanup_interval_seconds=self.cleanup_interval_seconds,
             ),
-            recent_traces=_summarize_traces(events),
+            recent_traces=_summarize_traces(detail_events),
             recent_operations=operations,
             recent_errors=errors,
             metrics=_summarize_metrics(events),
@@ -109,6 +118,37 @@ class DiagnosticsService:
                 if event is not None:
                     parsed.append(event)
             if len(parsed) >= limit * 2:
+                break
+        parsed.sort(key=lambda item: item.timestamp, reverse=True)
+        return parsed[:limit]
+
+    def read_correlated_events(
+        self,
+        correlation_id: str,
+        *,
+        limit: int = 500,
+    ) -> list[DiagnosticEventRead]:
+        if not self.logs_dir.exists():
+            return []
+        parsed: list[DiagnosticEventRead] = []
+        for path in sorted(
+            self.logs_dir.glob("*.jsonl*"),
+            key=lambda item: item.stat().st_mtime,
+            reverse=True,
+        ):
+            try:
+                lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                continue
+            for line in reversed(lines):
+                event = _parse_event(line)
+                if event is None:
+                    continue
+                if correlation_id in {event.trace_id, event.run_id, event.operation_id}:
+                    parsed.append(event)
+                    if len(parsed) >= limit:
+                        break
+            if len(parsed) >= limit:
                 break
         parsed.sort(key=lambda item: item.timestamp, reverse=True)
         return parsed[:limit]

@@ -536,3 +536,264 @@ class MemoryModel(Base):
         nullable=True,
     )
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ResearchRunModel(Base):
+    """Durable top-level ResearchGraph run, distinct from ordinary assistant messages."""
+
+    __tablename__ = "research_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'running', 'paused', 'completed', 'failed', 'cancelled')",
+            name="ck_research_runs_status",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    conversation_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("conversations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    query: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    current_step: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    pause_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    generation_model_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("model_profiles.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    scope_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    planning_completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    evidence_completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    ledger_completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    report_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    synthesis_completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    report_completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    lock_owner: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ResearchStepModel(Base):
+    __tablename__ = "research_steps"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'running', 'completed', 'failed', 'cancelled')",
+            name="ck_research_steps_status",
+        ),
+        CheckConstraint("attempt_no >= 1", name="ck_research_steps_attempt_no"),
+        UniqueConstraint(
+            "run_id",
+            "step_key",
+            "attempt_no",
+            name="uq_research_steps_run_key_attempt",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    run_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("research_runs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    step_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    attempt_no: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ResearchSubQuestionModel(Base):
+    __tablename__ = "research_sub_questions"
+    __table_args__ = (
+        CheckConstraint("ordinal >= 1 AND ordinal <= 8", name="ck_research_sub_questions_ordinal"),
+        CheckConstraint(
+            "status IN ('pending', 'running', 'completed', 'failed', 'cancelled')",
+            name="ck_research_sub_questions_status",
+        ),
+        UniqueConstraint("run_id", "ordinal", name="uq_research_sub_questions_run_ordinal"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    run_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("research_runs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
+    question: Mapped[str] = mapped_column(Text, nullable=False)
+    purpose: Mapped[str | None] = mapped_column(Text, nullable=True)
+    retrieval_query: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    retrieval_trace_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ResearchEvidenceItemModel(Base):
+    """Canonical Workspace evidence retained after run-local normalization/deduplication."""
+
+    __tablename__ = "research_evidence_items"
+    __table_args__ = (
+        CheckConstraint("chunk_index >= 0", name="ck_research_evidence_chunk_index"),
+        CheckConstraint("page IS NULL OR page >= 1", name="ck_research_evidence_page"),
+        UniqueConstraint("run_id", "chunk_id", name="uq_research_evidence_run_chunk"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    run_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("research_runs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    workspace_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    document_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("documents.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    document_title_snapshot: Mapped[str] = mapped_column(String(240), nullable=False)
+    chunk_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("document_chunks.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    element_id: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    parent_key: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    excerpt: Mapped[str] = mapped_column(Text, nullable=False)
+    normalized_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ResearchEvidenceLinkModel(Base):
+    """Connect a canonical evidence item to every sub-question that retrieved it."""
+
+    __tablename__ = "research_evidence_links"
+    __table_args__ = (
+        CheckConstraint("final_rank IS NULL OR final_rank >= 1", name="ck_research_evidence_rank"),
+        UniqueConstraint(
+            "sub_question_id",
+            "evidence_id",
+            name="uq_research_evidence_links_question_evidence",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    sub_question_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("research_sub_questions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    evidence_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("research_evidence_items.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    final_rank: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    dense_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    lexical_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    fusion_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    rerank_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
+class ResearchClaimModel(Base):
+    __tablename__ = "research_claims"
+    __table_args__ = (
+        CheckConstraint("ordinal >= 1", name="ck_research_claims_ordinal"),
+        CheckConstraint(
+            "classification IN ('evidence_backed', 'inference', 'insufficient_evidence')",
+            name="ck_research_claims_classification",
+        ),
+        UniqueConstraint("run_id", "ordinal", name="uq_research_claims_run_ordinal"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    run_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("research_runs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
+    claim: Mapped[str] = mapped_column(Text, nullable=False)
+    classification: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ResearchClaimEvidenceModel(Base):
+    __tablename__ = "research_claim_evidence"
+    __table_args__ = (
+        CheckConstraint(
+            "relation IN ('support', 'conflict')",
+            name="ck_research_claim_evidence_relation",
+        ),
+        UniqueConstraint(
+            "claim_id",
+            "evidence_id",
+            "relation",
+            name="uq_research_claim_evidence_relation",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    claim_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("research_claims.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    evidence_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("research_evidence_items.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    relation: Mapped[str] = mapped_column(String(16), nullable=False)
+
+
+class ResearchReportModel(Base):
+    __tablename__ = "research_reports"
+    __table_args__ = (UniqueConstraint("run_id", name="uq_research_reports_run"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    run_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("research_runs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    executive_summary: Mapped[str] = mapped_column(Text, nullable=False)
+    findings_json: Mapped[str] = mapped_column(Text, nullable=False)
+    conflicts_uncertainty: Mapped[str] = mapped_column(Text, nullable=False)
+    conclusion: Mapped[str] = mapped_column(Text, nullable=False)
+    report_markdown: Mapped[str] = mapped_column(Text, nullable=False)
+    citation_validation_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

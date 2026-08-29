@@ -11,7 +11,7 @@ def test_foundation_endpoint_returns_request_id(tmp_path: Path) -> None:
         response = client.get("/foundation")
 
     assert response.status_code == 200
-    assert response.json()["stage"] == "S7"
+    assert response.json()["stage"] == "S8"
     assert response.headers["x-request-id"]
 
 

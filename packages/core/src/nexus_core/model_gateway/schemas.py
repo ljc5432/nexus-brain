@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import urlsplit, urlunsplit
 
@@ -221,6 +222,13 @@ class GenerationRequest(BaseModel):
 
 class GenerationRead(BaseModel):
     text: str
+    usage: UsageRead
+    provider_request_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class StructuredGenerationResult[StructuredOutputT: BaseModel]:
+    output: StructuredOutputT
     usage: UsageRead
     provider_request_id: str | None = None
 

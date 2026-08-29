@@ -62,3 +62,33 @@ release/
 *.msix
 
 vendor/qdrant/**/.qdrant-initialized
+
+# Local secrets
+
+# Python local environment / caches
+*.pyc
+
+# Node / frontend build outputs
+**/build/
+
+# Rust / Tauri build outputs
+
+# Runtime data
+**/logs/
+**/data/
+**/qdrant_storage/
+.qdrant-initialized
+
+# Bundled local sidecars
+
+# Generated evaluation output
+evals/reports/
+
+# Local handoff / temporary packages
+*.zip
+test_docs/
+/*.docx
+make_nexus_handoff_bundle.ps1
+scripts/apply_s8_batch2_desktop_runtime_hotfix.ps1
+tests/evals/g5a_benchmark_result_test_B.json
+tests/fixtures/retrieval/golden_queries_test_B*

@@ -16,8 +16,9 @@ router = APIRouter(prefix="/api/v1/diagnostics", tags=["diagnostics"])
 def snapshot(
     service: DiagnosticsServiceDependency,
     event_limit: int = Query(default=500, ge=50, le=2000),
+    correlation_id: str | None = Query(default=None, min_length=1, max_length=128),
 ) -> DiagnosticsSnapshotRead:
-    return service.snapshot(event_limit=event_limit)
+    return service.snapshot(event_limit=event_limit, correlation_id=correlation_id)
 
 
 @router.post("/export", response_model=DiagnosticsExportRead)

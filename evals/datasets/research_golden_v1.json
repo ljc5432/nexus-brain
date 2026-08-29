@@ -1,0 +1,111 @@
+{
+  "schema_version": "research-golden-v1",
+  "description": "S8 Batch 6 deterministic acceptance contracts. Cases are executed with synthetic fixtures in CI and with real workspace documents during G8 acceptance.",
+  "cases": [
+    {
+      "case_id": "01_simple_single_document",
+      "expected_status": "completed",
+      "expected_current_step": "report.ready",
+      "min_claim_count": 1,
+      "max_claim_count": 10,
+      "min_source_count": 1,
+      "required_claim_terms": ["checkpoint"],
+      "required_report_terms": ["Research Report"]
+    },
+    {
+      "case_id": "02_multi_topic_document",
+      "expected_status": "completed",
+      "expected_current_step": "report.ready",
+      "min_claim_count": 2,
+      "max_claim_count": 10,
+      "min_source_count": 2
+    },
+    {
+      "case_id": "03_insufficient_evidence",
+      "expected_status": "completed",
+      "expected_current_step": "report.ready",
+      "min_claim_count": 1,
+      "max_claim_count": 10,
+      "min_source_count": 0,
+      "required_classifications": ["insufficient_evidence"]
+    },
+    {
+      "case_id": "04_conflicting_evidence",
+      "expected_status": "completed",
+      "expected_current_step": "report.ready",
+      "min_claim_count": 1,
+      "max_claim_count": 10,
+      "min_source_count": 2
+    },
+    {
+      "case_id": "05_inference_required",
+      "expected_status": "completed",
+      "expected_current_step": "report.ready",
+      "min_claim_count": 1,
+      "max_claim_count": 10,
+      "min_source_count": 1,
+      "required_classifications": ["inference"]
+    },
+    {
+      "case_id": "06_duplicate_evidence",
+      "expected_status": "completed",
+      "expected_current_step": "report.ready",
+      "min_claim_count": 1,
+      "max_claim_count": 10,
+      "min_source_count": 1
+    },
+    {
+      "case_id": "07_adjacent_chunk_dedup",
+      "expected_status": "completed",
+      "expected_current_step": "report.ready",
+      "min_claim_count": 1,
+      "max_claim_count": 10,
+      "min_source_count": 1
+    },
+    {
+      "case_id": "08_multi_document_same_workspace",
+      "expected_status": "completed",
+      "expected_current_step": "report.ready",
+      "min_claim_count": 2,
+      "max_claim_count": 10,
+      "min_source_count": 2
+    },
+    {
+      "case_id": "09_cross_workspace_isolation",
+      "expected_status": "completed",
+      "expected_current_step": "report.ready",
+      "min_claim_count": 1,
+      "max_claim_count": 10,
+      "min_source_count": 1,
+      "require_all_sources_in_run_workspace": true,
+      "require_all_claim_evidence_in_run": true
+    },
+    {
+      "case_id": "10_citation_resolution",
+      "expected_status": "completed",
+      "expected_current_step": "report.ready",
+      "min_claim_count": 1,
+      "max_claim_count": 10,
+      "min_source_count": 1,
+      "require_citation_validation": true
+    },
+    {
+      "case_id": "11_pause_resume",
+      "expected_status": "completed",
+      "expected_current_step": "report.ready",
+      "min_claim_count": 1,
+      "max_claim_count": 10,
+      "min_source_count": 1
+    },
+    {
+      "case_id": "12_no_memory_as_evidence",
+      "expected_status": "completed",
+      "expected_current_step": "report.ready",
+      "min_claim_count": 1,
+      "max_claim_count": 10,
+      "min_source_count": 1,
+      "require_all_sources_in_run_workspace": true,
+      "require_all_claim_evidence_in_run": true
+    }
+  ]
+}

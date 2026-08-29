@@ -17,6 +17,8 @@ const props = defineProps<{
   error: string | null;
   initialTab?: "overview" | "structure" | "chunks" | "quality" | "retrieval";
   focusChunkIndex?: number | null;
+  focusPage?: number | null;
+  focusElementId?: string | null;
 }>();
 
 const emit = defineEmits<{
@@ -234,6 +236,14 @@ function score(value: number | null): string {
               <span v-if="chunk.provenance.sheets.length">Sheet {{ chunk.provenance.sheets.join(", ") }}</span>
               <span>{{ chunk.provenance.parent_key }}</span>
               <span v-if="chunk.provenance.split_element">fallback split</span>
+            </div>
+            <div
+              v-if="chunk.index === props.focusChunkIndex && (props.focusPage || props.focusElementId)"
+              class="citation-target-context"
+            >
+              <strong>Citation target</strong>
+              <span v-if="props.focusPage">page {{ props.focusPage }}</span>
+              <span v-if="props.focusElementId">element {{ props.focusElementId }}</span>
             </div>
             <pre>{{ chunk.text }}</pre>
           </article>

@@ -8,6 +8,31 @@ import type { DiagnosticEvent } from "../types/diagnostics";
 const diagnostics = useDiagnosticsStore();
 const runtime = useRuntimeStore();
 
+const visibleTraces = computed(() => {
+  const traces = diagnostics.snapshot?.recent_traces ?? [];
+  const runId = diagnostics.focusRunId;
+  if (!runId) return traces.slice(0, 12);
+  return traces.filter(
+    (trace) =>
+      trace.trace_id === runId ||
+      trace.events.some((event) => event.run_id === runId || event.operation_id === runId),
+  );
+});
+
+const visibleOperations = computed(() => {
+  const events = diagnostics.snapshot?.recent_operations ?? [];
+  const runId = diagnostics.focusRunId;
+  if (!runId) return events;
+  return events.filter((event) => event.run_id === runId || event.operation_id === runId);
+});
+
+const visibleErrors = computed(() => {
+  const events = diagnostics.snapshot?.recent_errors ?? [];
+  const runId = diagnostics.focusRunId;
+  if (!runId) return events;
+  return events.filter((event) => event.run_id === runId || event.operation_id === runId);
+});
+
 const services = computed(() => {
   if (!runtime.snapshot) return [];
   return [runtime.snapshot.api, runtime.snapshot.qdrant, runtime.snapshot.worker];
@@ -66,6 +91,10 @@ onMounted(() => {
     </header>
 
     <p v-if="diagnostics.error" class="error">{{ diagnostics.error }}</p>
+    <div v-if="diagnostics.focusRunId" class="diagnostics-focus-banner">
+      <span>Focused Research run <code>{{ diagnostics.focusRunId }}</code></span>
+      <button type="button" class="secondary small" @click="diagnostics.clearFocusRun">Show all traces</button>
+    </div>
     <p v-if="diagnostics.lastExport" class="diagnostics-export-result">
       Exported {{ diagnostics.lastExport.event_count }} events to
       <code>{{ diagnostics.lastExport.path }}</code>
@@ -121,9 +150,9 @@ onMounted(() => {
         </div>
         <small>HTTP requests use trace IDs; durable ingestion uses job/run IDs.</small>
       </div>
-      <div v-if="diagnostics.snapshot?.recent_traces.length" class="diagnostics-traces">
+      <div v-if="visibleTraces.length" class="diagnostics-traces">
         <details
-          v-for="trace in diagnostics.snapshot.recent_traces.slice(0, 12)"
+          v-for="trace in visibleTraces"
           :key="trace.trace_id"
           class="diagnostics-trace-card"
         >
@@ -172,7 +201,7 @@ onMounted(() => {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="event in diagnostics.snapshot?.recent_operations ?? []" :key="`${event.timestamp}-${event.event}-${eventIdentity(event)}`">
+            <tr v-for="event in visibleOperations" :key="`${event.timestamp}-${event.event}-${eventIdentity(event)}`">
               <td>{{ formatTime(event.timestamp) }}</td>
               <td>
                 <strong>{{ event.event }}</strong>
@@ -195,9 +224,9 @@ onMounted(() => {
           <h3>Recent errors</h3>
         </div>
       </div>
-      <div v-if="diagnostics.snapshot?.recent_errors.length" class="diagnostics-error-list">
+      <div v-if="visibleErrors.length" class="diagnostics-error-list">
         <article
-          v-for="event in diagnostics.snapshot.recent_errors"
+          v-for="event in visibleErrors"
           :key="`${event.timestamp}-${event.event}-${eventIdentity(event)}`"
           class="diagnostics-error-card"
         >

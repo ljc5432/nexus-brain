@@ -17,12 +17,12 @@ strict = true
 pretty = true
 show_error_codes = true
 warn_unreachable = true
-mypy_path = ["apps/api/src", "apps/worker/src", "packages/core/src"]
-files = ["apps/api/src", "apps/worker/src", "packages/core/src"]
+mypy_path = ["apps/api/src", "apps/worker/src", "packages/core/src", "packages/agent_runtime/src"]
+files = ["apps/api/src", "apps/worker/src", "packages/core/src", "packages/agent_runtime/src"]
 exclude = ["node_modules", "target", "dist", ".venv", "vendor"]
 
 [tool.pytest.ini_options]
 minversion = "8.3"
 addopts = ["-ra", "-q", "--strict-config", "--strict-markers"]
 testpaths = ["tests"]
-pythonpath = ["apps/api/src", "apps/worker/src", "packages/core/src"]
+pythonpath = ["apps/api/src", "apps/worker/src", "packages/core/src", "packages/agent_runtime/src"]

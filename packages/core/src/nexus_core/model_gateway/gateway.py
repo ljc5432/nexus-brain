@@ -105,6 +105,77 @@ class ModelGateway:
             provider_request_id=response.headers.get("x-request-id"),
         )
 
+    async def generate_structured(
+        self,
+        target: ProviderTarget,
+        *,
+        input_text: str,
+        schema_name: str,
+        json_schema: dict[str, Any],
+        max_output_tokens: int | None,
+        temperature: float | None,
+    ) -> GenerationRead:
+        """Generate JSON that is validated against a caller-supplied JSON Schema.
+
+        The first-party OpenAI transport uses native JSON Schema enforcement through Responses.
+        Generic OpenAI-compatible Chat Completions use the broader ``json_object`` contract and
+        receive the schema as an explicit instruction. ``ModelService`` remains the final typed
+        boundary by validating the returned JSON with the caller's Pydantic model.
+        """
+
+        if target.provider_type == "openai":
+            body: dict[str, Any] = {
+                "model": target.model_key,
+                "input": input_text,
+                "text": {
+                    "format": {
+                        "type": "json_schema",
+                        "name": schema_name,
+                        "schema": json_schema,
+                        "strict": True,
+                    }
+                },
+            }
+            if max_output_tokens is not None:
+                body["max_output_tokens"] = max_output_tokens
+            if temperature is not None:
+                body["temperature"] = temperature
+            response = await self._request(target, "POST", "/v1/responses", json_body=body)
+            payload = self._json_object(response)
+            return GenerationRead(
+                text=self._responses_text(payload),
+                usage=self._responses_usage(payload.get("usage")),
+                provider_request_id=response.headers.get("x-request-id"),
+            )
+
+        schema_text = json.dumps(json_schema, ensure_ascii=False, separators=(",", ":"))
+        structured_instruction = (
+            "Return ONLY one valid JSON object and do not return an empty response. "
+            f"The JSON object must conform to the schema named {schema_name!r}. "
+            "The response must begin with '{' and end with '}'. "
+            "Do not include Markdown fences, prose, comments, or fields outside the schema. "
+            f"JSON Schema: {schema_text}"
+        )
+        body = {
+            "model": target.model_key,
+            "messages": [
+                {"role": "system", "content": structured_instruction},
+                {"role": "user", "content": input_text},
+            ],
+            "response_format": {"type": "json_object"},
+        }
+        if max_output_tokens is not None:
+            body["max_tokens"] = max_output_tokens
+        if temperature is not None:
+            body["temperature"] = temperature
+        response = await self._request(target, "POST", "/v1/chat/completions", json_body=body)
+        payload = self._json_object(response)
+        return GenerationRead(
+            text=self._chat_text(payload),
+            usage=self._chat_usage(payload.get("usage")),
+            provider_request_id=response.headers.get("x-request-id"),
+        )
+
     async def embed(
         self, target: ProviderTarget, *, inputs: list[str]
     ) -> tuple[list[list[float]], UsageRead]:

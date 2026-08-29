@@ -12,6 +12,7 @@ from nexus_core.knowledge.vector_index import QdrantVectorIndex
 from nexus_core.memory.service import MemoryService
 from nexus_core.model_gateway import ModelGatewayRuntime, ModelService
 from nexus_core.observability import DiagnosticsService
+from nexus_core.research.service import ResearchService
 from nexus_core.retrieval.service import ModelGatewayQueryEmbedder, RetrievalService
 from nexus_core.runtime_auth import require_runtime_token
 from nexus_core.storage import StorageRuntime
@@ -125,6 +126,12 @@ def get_retrieval_service(
     )
 
 
+def get_research_service(
+    session: Annotated[Session, Depends(get_session)],
+) -> ResearchService:
+    return ResearchService(session)
+
+
 def get_assistant_service(
     session: Annotated[Session, Depends(get_session)],
     retrieval: Annotated[RetrievalService, Depends(get_retrieval_service)],
@@ -141,5 +148,6 @@ KnowledgeServiceDependency = Annotated[KnowledgeService, Depends(get_knowledge_s
 RetrievalServiceDependency = Annotated[RetrievalService, Depends(get_retrieval_service)]
 MemoryServiceDependency = Annotated[MemoryService, Depends(get_memory_service)]
 AssistantServiceDependency = Annotated[AssistantService, Depends(get_assistant_service)]
+ResearchServiceDependency = Annotated[ResearchService, Depends(get_research_service)]
 
 DiagnosticsServiceDependency = Annotated[DiagnosticsService, Depends(get_diagnostics_service)]

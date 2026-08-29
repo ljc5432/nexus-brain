@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import re
 from collections.abc import AsyncIterator
 from time import perf_counter
 from typing import cast
 from uuid import uuid4
 
+from pydantic import BaseModel, ValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -35,6 +37,8 @@ from nexus_core.model_gateway.schemas import (
     ProviderType,
     ProviderUpdate,
     StreamEvent,
+    StructuredGenerationResult,
+    UsageRead,
 )
 from nexus_core.observability import record_event
 from nexus_core.storage.models import ModelProfileModel, ModelProviderModel, utc_now
@@ -46,6 +50,15 @@ def _elapsed_ms(started: float) -> int:
 
 def normalized_name_key(value: str) -> str:
     return " ".join(value.split()).casefold()
+
+
+_STRUCTURED_SCHEMA_NAME_RE = re.compile(r"[^A-Za-z0-9_-]+")
+_STRUCTURED_EMPTY_RETRY_LIMIT = 1
+
+
+def structured_schema_name(value: str) -> str:
+    cleaned = _STRUCTURED_SCHEMA_NAME_RE.sub("_", value).strip("_-")[:64]
+    return cleaned or "structured_output"
 
 
 class ModelService:
@@ -319,6 +332,133 @@ class ModelService:
         )
         return result
 
+    async def generate_structured[StructuredModelT: BaseModel](
+        self,
+        *,
+        model_id: str,
+        input_text: str,
+        response_model: type[StructuredModelT],
+        max_output_tokens: int | None = None,
+        temperature: float | None = 0.0,
+        schema_name: str | None = None,
+    ) -> StructuredGenerationResult[StructuredModelT]:
+        """Generate and validate a strict Pydantic response without leaking raw model JSON."""
+
+        started = perf_counter()
+        target = self._target_for_model(model_id, capability="structured_output")
+        output_schema_name = structured_schema_name(schema_name or response_model.__name__)
+        usage_attempts: list[UsageRead] = []
+        structured_retries = 0
+
+        while True:
+            try:
+                result = await self.runtime.gateway.generate_structured(
+                    target,
+                    input_text=input_text,
+                    schema_name=output_schema_name,
+                    json_schema=response_model.model_json_schema(),
+                    max_output_tokens=max_output_tokens,
+                    temperature=temperature,
+                )
+            except ModelGatewayError as error:
+                record_event(
+                    "model.generate_structured.failed",
+                    component="model_gateway",
+                    status="failed",
+                    duration_ms=_elapsed_ms(started),
+                    metric="model.generate_structured",
+                    error_code=error.code,
+                    attributes={
+                        "model_id": model_id,
+                        "input_chars": len(input_text),
+                        "schema_name": output_schema_name,
+                        "structured_retries": structured_retries,
+                    },
+                )
+                raise self._api_error(error) from error
+
+            usage_attempts.append(result.usage)
+            if result.text.strip():
+                break
+            if structured_retries >= _STRUCTURED_EMPTY_RETRY_LIMIT:
+                record_event(
+                    "model.generate_structured.failed",
+                    component="model_gateway",
+                    status="failed",
+                    duration_ms=_elapsed_ms(started),
+                    metric="model.generate_structured",
+                    error_code="MODEL_STRUCTURED_OUTPUT_EMPTY",
+                    attributes={
+                        "model_id": model_id,
+                        "input_chars": len(input_text),
+                        "schema_name": output_schema_name,
+                        "structured_retries": structured_retries,
+                    },
+                )
+                raise ApiError(
+                    code="MODEL_STRUCTURED_OUTPUT_EMPTY",
+                    message="The model returned an empty structured response.",
+                    status_code=502,
+                )
+
+            structured_retries += 1
+            record_event(
+                "model.generate_structured.retry",
+                component="model_gateway",
+                status="degraded",
+                duration_ms=_elapsed_ms(started),
+                metric="model.generate_structured",
+                error_code="MODEL_STRUCTURED_OUTPUT_EMPTY",
+                retryable=True,
+                attributes={
+                    "model_id": model_id,
+                    "input_chars": len(input_text),
+                    "schema_name": output_schema_name,
+                    "structured_retries": structured_retries,
+                },
+            )
+
+        try:
+            parsed = response_model.model_validate_json(result.text)
+        except ValidationError as error:
+            record_event(
+                "model.generate_structured.failed",
+                component="model_gateway",
+                status="failed",
+                duration_ms=_elapsed_ms(started),
+                metric="model.generate_structured",
+                error_code="MODEL_STRUCTURED_OUTPUT_INVALID",
+                attributes={
+                    "model_id": model_id,
+                    "input_chars": len(input_text),
+                    "schema_name": output_schema_name,
+                    "structured_retries": structured_retries,
+                },
+            )
+            raise ApiError(
+                code="MODEL_STRUCTURED_OUTPUT_INVALID",
+                message="The model returned structured output that failed schema validation.",
+                status_code=502,
+            ) from error
+
+        record_event(
+            "model.generate_structured.completed",
+            component="model_gateway",
+            duration_ms=_elapsed_ms(started),
+            metric="model.generate_structured",
+            attributes={
+                "model_id": model_id,
+                "input_chars": len(input_text),
+                "schema_name": output_schema_name,
+                "structured_retries": structured_retries,
+            },
+        )
+        return StructuredGenerationResult(
+            output=parsed,
+            usage=self._combined_usage(usage_attempts),
+            provider_request_id=result.provider_request_id,
+        )
+
     async def embed(self, model_id: str, inputs: list[str]) -> EmbeddingRead:
         started = perf_counter()
         target = self._target_for_model(model_id, capability="embedding")
@@ -476,8 +616,17 @@ class ModelService:
             "generation": model.can_generate,
             "streaming": model.can_stream,
             "embedding": model.can_embed,
+            "structured_output": model.can_generate and model.can_structured_output,
         }
+        if capability not in capability_map:
+            raise ValueError(f"unknown model capability: {capability}")
         if not capability_map[capability]:
+            if capability == "structured_output":
+                raise ApiError(
+                    code="MODEL_STRUCTURED_OUTPUT_UNSUPPORTED",
+                    message="The selected model does not support structured generation.",
+                    status_code=409,
+                )
             raise ApiError(
                 code="MODEL_CAPABILITY_REQUIRED",
                 message=f"The selected model does not support {capability}.",
@@ -560,6 +709,18 @@ class ModelService:
         except IntegrityError as error:
             self.session.rollback()
             raise ApiError(code=code, message=message, status_code=409) from error
+
+    @staticmethod
+    def _combined_usage(values: list[UsageRead]) -> UsageRead:
+        def total(items: list[int | None]) -> int | None:
+            known = [item for item in items if item is not None]
+            return None if not known else sum(known)
+
+        return UsageRead(
+            input_tokens=total([value.input_tokens for value in values]),
+            output_tokens=total([value.output_tokens for value in values]),
+            total_tokens=total([value.total_tokens for value in values]),
+        )
 
     @staticmethod
     def _api_error(error: ModelGatewayError) -> ApiError:

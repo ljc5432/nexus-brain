@@ -31,11 +31,12 @@ from nexus_api.routes.knowledge import router as knowledge_router
 from nexus_api.routes.memory import router as memory_router
 from nexus_api.routes.model_gateway import router as model_gateway_router
 from nexus_api.routes.models import router as models_router
+from nexus_api.routes.research import router as research_router
 from nexus_api.routes.retrieval import router as retrieval_router
 from nexus_api.routes.storage import router as storage_router
 from nexus_api.routes.workspaces import router as workspace_router
 
-APP_VERSION = "0.7.0"
+APP_VERSION = "0.8.0"
 ShutdownCallback = Callable[[], None]
 
 
@@ -46,7 +47,7 @@ def create_app(
     credential_store: CredentialStore | None = None,
     model_http_client: httpx.AsyncClient | None = None,
 ) -> FastAPI:
-    """Create the FastAPI sidecar with S7 adaptive memory and bounded context.
+    """Create the FastAPI sidecar with S8 ResearchGraph and the closed S0-S7 foundations.
 
     SQLite remains the business source of truth, Qdrant remains a rebuildable retrieval index, and
     provider credentials stay in the operating-system credential store. Injected test hooks keep
@@ -153,6 +154,7 @@ def create_app(
     app.include_router(retrieval_router, dependencies=product_dependencies)
     app.include_router(assistant_router, dependencies=product_dependencies)
     app.include_router(memory_router, dependencies=product_dependencies)
+    app.include_router(research_router, dependencies=product_dependencies)
     app.include_router(diagnostics_router, dependencies=product_dependencies)
 
     @app.get("/health/live", tags=["runtime"])
@@ -197,7 +199,7 @@ def create_app(
 
     @app.get("/foundation", tags=["foundation"])
     async def foundation() -> dict[str, str]:
-        return {"status": "ok", "profile": resolved.profile, "stage": "S7"}
+        return {"status": "ok", "profile": resolved.profile, "stage": "S8"}
 
     return app
 

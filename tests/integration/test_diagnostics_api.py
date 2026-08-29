@@ -35,3 +35,33 @@ def test_http_requests_return_trace_id(tmp_path: Path) -> None:
 
     assert response.headers["x-request-id"] == "request-42"
     assert response.headers["x-nexus-trace-id"] == "request-42"
+
+
+def test_diagnostics_snapshot_can_focus_older_research_run(tmp_path: Path) -> None:
+    logs_dir = tmp_path / "logs"
+    logs_dir.mkdir(parents=True)
+    run_id = "research-run-api-focus"
+    (logs_dir / "worker.jsonl").write_text(
+        "\n".join(
+            [
+                '{"timestamp":"2026-08-28T09:00:00+00:00","level":"INFO","service":"worker","event":"research.ledger.completed","component":"research","operation_id":"research-run-api-focus","status":"ok"}',
+                *[
+                    f'{{"timestamp":"2026-08-28T10:00:{index:02d}+00:00","level":"INFO","service":"api","event":"http.request.completed","component":"http","trace_id":"http-{index}","duration_ms":10,"status":"ok","metric":"http.request"}}'
+                    for index in range(50)
+                ],
+            ]
+        ),
+        encoding="utf-8",
+    )
+    app = create_app(Settings(profile="test", data_dir=tmp_path))
+
+    with TestClient(app) as client:
+        response = client.get(
+            "/api/v1/diagnostics/snapshot",
+            params={"event_limit": 50, "correlation_id": run_id},
+        )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert [trace["trace_id"] for trace in payload["recent_traces"]] == [run_id]
+    assert payload["recent_operations"][0]["event"] == "research.ledger.completed"

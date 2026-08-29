@@ -11,15 +11,18 @@ export const useDiagnosticsStore = defineStore("diagnostics", () => {
   const exporting = ref(false);
   const error = ref<string | null>(null);
   const lastExport = ref<DiagnosticsExport | null>(null);
+  const focusRunId = ref<string | null>(null);
 
   async function refresh(): Promise<void> {
     if (loading.value) return;
     loading.value = true;
     error.value = null;
     try {
+      const query = new URLSearchParams({ event_limit: "700" });
+      if (focusRunId.value) query.set("correlation_id", focusRunId.value);
       snapshot.value = await localApiRequest<DiagnosticsSnapshot>(
         "GET",
-        "/api/v1/diagnostics/snapshot?event_limit=700",
+        `/api/v1/diagnostics/snapshot?${query.toString()}`,
       );
     } catch (reason) {
       error.value = reason instanceof Error ? reason.message : String(reason);
@@ -51,13 +54,24 @@ export const useDiagnosticsStore = defineStore("diagnostics", () => {
     }
   }
 
+  function focusRun(runId: string): void {
+    focusRunId.value = runId;
+  }
+
+  function clearFocusRun(): void {
+    focusRunId.value = null;
+  }
+
   return {
     snapshot,
     loading,
     exporting,
     error,
     lastExport,
+    focusRunId,
     refresh,
     exportBundle,
+    focusRun,
+    clearFocusRun,
   };
 });

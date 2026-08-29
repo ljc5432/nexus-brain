@@ -16,7 +16,7 @@ def test_storage_bootstrap_enables_sqlite_safety_pragmas(tmp_path: Path) -> None
         assert status.database_path == str(database_path)
         assert status.journal_mode == "wal"
         assert status.foreign_keys is True
-        assert status.migration_revision == "20260828_0006"
+        assert status.migration_revision == "20260829_0012"
         with storage.engine.connect() as connection:
             tables = {
                 row[0]
@@ -24,6 +24,20 @@ def test_storage_bootstrap_enables_sqlite_safety_pragmas(tmp_path: Path) -> None
                     text("SELECT name FROM sqlite_master WHERE type = 'table'")
                 )
             }
+        with storage.engine.connect() as connection:
+            sub_question_columns = {
+                row[1]
+                for row in connection.execute(text("PRAGMA table_info(research_sub_questions)"))
+            }
+            research_run_columns = {
+                row[1] for row in connection.execute(text("PRAGMA table_info(research_runs)"))
+            }
+        assert "retrieval_query" in sub_question_columns
+        assert {
+            "report_requested",
+            "synthesis_completed_at",
+            "report_completed_at",
+        } <= research_run_columns
         assert {
             "documents",
             "document_files",
@@ -38,6 +52,14 @@ def test_storage_bootstrap_enables_sqlite_safety_pragmas(tmp_path: Path) -> None
             "memory_candidates",
             "memories",
             "memories_fts",
+            "research_runs",
+            "research_steps",
+            "research_sub_questions",
+            "research_evidence_items",
+            "research_evidence_links",
+            "research_claims",
+            "research_claim_evidence",
+            "research_reports",
         } <= tables
     finally:
         storage.close()

@@ -152,3 +152,65 @@ def test_diagnostics_export_contains_only_sanitized_operational_data(tmp_path: P
         assert environment["privacy"]["authentication_material_included"] is False
         runtime_events = archive.read("desktop-runtime-events.jsonl").decode("utf-8")
         assert "unstructured local line" not in runtime_events
+
+
+def test_diagnostics_snapshot_keeps_focused_run_outside_recent_event_window(tmp_path: Path) -> None:
+    logs_dir = tmp_path / "logs"
+    logs_dir.mkdir()
+    run_id = "research-run-123"
+    events = [
+        {
+            "timestamp": "2026-08-28T09:00:00+00:00",
+            "level": "INFO",
+            "service": "worker",
+            "event": "research.retrieval.completed",
+            "component": "research",
+            "operation_id": run_id,
+            "status": "ok",
+            "context": {"attributes": {"hit_count": 5}},
+        },
+        {
+            "timestamp": "2026-08-28T09:00:01+00:00",
+            "level": "INFO",
+            "service": "worker",
+            "event": "research.citations.validated",
+            "component": "research",
+            "operation_id": run_id,
+            "status": "ok",
+            "context": {"attributes": {"source_count": 6}},
+        },
+    ]
+    events.extend(
+        {
+            "timestamp": f"2026-08-28T10:00:{index:02d}+00:00",
+            "level": "INFO",
+            "service": "api",
+            "event": "http.request.completed",
+            "component": "http",
+            "trace_id": f"http-{index}",
+            "duration_ms": 10,
+            "status": "ok",
+            "metric": "http.request",
+        }
+        for index in range(50)
+    )
+    (logs_dir / "worker.jsonl").write_text(
+        "\n".join(json.dumps(item) for item in events),
+        encoding="utf-8",
+    )
+    service = DiagnosticsService(
+        logs_dir=logs_dir,
+        diagnostics_dir=tmp_path / "diagnostics",
+    )
+
+    ordinary = service.snapshot(event_limit=50)
+    assert all(trace.trace_id != run_id for trace in ordinary.recent_traces)
+
+    focused = service.snapshot(event_limit=50, correlation_id=run_id)
+
+    assert [trace.trace_id for trace in focused.recent_traces] == [run_id]
+    assert [event.event for event in focused.recent_operations] == [
+        "research.citations.validated",
+        "research.retrieval.completed",
+    ]
+    assert next(item for item in focused.metrics if item.name == "http.request").count == 50

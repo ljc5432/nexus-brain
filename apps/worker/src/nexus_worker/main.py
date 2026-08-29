@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Request, Response, status
+from nexus_agent_runtime.research_graph import ResearchProcessor
 from nexus_core.config import Settings, get_settings
 from nexus_core.errors import install_exception_handlers
 from nexus_core.http_middleware import RequestContextMiddleware
@@ -44,6 +45,7 @@ def create_worker_app(
         app.state.ready = False
         app.state.heartbeat = asyncio.get_running_loop().time()
         app.state.ingestion_enabled = resolved.qdrant_url is not None
+        app.state.research_enabled = resolved.qdrant_url is not None
 
         async def heartbeat() -> None:
             while True:
@@ -52,6 +54,8 @@ def create_worker_app(
 
         heartbeat_task = asyncio.create_task(heartbeat(), name="worker-heartbeat")
         ingestion_task: asyncio.Task[None] | None = None
+        research_task: asyncio.Task[None] | None = None
+        research_processor: ResearchProcessor | None = None
         storage: StorageRuntime | None = None
         model_runtime: ModelGatewayRuntime | None = None
         vector_index: QdrantVectorIndex | None = None
@@ -87,14 +91,36 @@ def create_worker_app(
 
             ingestion_task = asyncio.create_task(consume_jobs(), name="ingestion-consumer")
 
+            research_processor = ResearchProcessor(
+                storage=storage,
+                model_runtime=model_runtime,
+                vector_index=vector_index,
+                checkpoint_path=paths.runtime_dir / "research-checkpoints.sqlite3",
+            )
+            await research_processor.start()
+            research_processor.recover_interrupted_runs()
+
+            async def consume_research() -> None:
+                while True:
+                    processed = await research_processor.run_once(worker_id=worker_id)
+                    if not processed:
+                        await asyncio.sleep(resolved.research_poll_interval_seconds)
+
+            research_task = asyncio.create_task(consume_research(), name="research-consumer")
+
         app.state.ready = True
         try:
             yield
         finally:
             app.state.ready = False
+            if research_task is not None:
+                research_task.cancel()
+                await asyncio.gather(research_task, return_exceptions=True)
             if ingestion_task is not None:
                 ingestion_task.cancel()
                 await asyncio.gather(ingestion_task, return_exceptions=True)
+            if research_processor is not None:
+                await research_processor.close()
             heartbeat_task.cancel()
             await asyncio.gather(heartbeat_task, return_exceptions=True)
             if vector_index is not None:
@@ -128,6 +154,7 @@ def create_worker_app(
             "service": "worker",
             "ready": ready,
             "ingestion_enabled": bool(getattr(request.app.state, "ingestion_enabled", False)),
+            "research_enabled": bool(getattr(request.app.state, "research_enabled", False)),
         }
 
     @app.get("/version", tags=["runtime"])

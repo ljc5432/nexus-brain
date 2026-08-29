@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import DiagnosticsPanel from "./components/DiagnosticsPanel.vue";
+import ResearchPanel from "./components/ResearchPanel.vue";
 import KnowledgePanel from "./components/KnowledgePanel.vue";
 import MemoryPanel from "./components/MemoryPanel.vue";
 import WorkspaceAssistant from "./components/WorkspaceAssistant.vue";
@@ -10,9 +11,11 @@ import ServiceCard from "./components/ServiceCard.vue";
 import WorkspacePanel from "./components/WorkspacePanel.vue";
 import WorkspaceSidebar from "./components/WorkspaceSidebar.vue";
 import { useAssistantStore } from "./stores/assistant";
+import { useDiagnosticsStore } from "./stores/diagnostics";
 import { useKnowledgeStore } from "./stores/knowledge";
 import { useMemoryStore } from "./stores/memory";
 import { useModelStore } from "./stores/models";
+import { useResearchStore } from "./stores/research";
 import { useRuntimeStore } from "./stores/runtime";
 import { useWorkspaceStore } from "./stores/workspaces";
 
@@ -22,7 +25,11 @@ const models = useModelStore();
 const knowledge = useKnowledgeStore();
 const memory = useMemoryStore();
 const assistant = useAssistantStore();
-const activeView = ref<"workspace" | "knowledge" | "assistant" | "memory" | "models" | "diagnostics">("workspace");
+const diagnostics = useDiagnosticsStore();
+const research = useResearchStore();
+const activeView = ref<
+  "workspace" | "knowledge" | "assistant" | "research" | "memory" | "models" | "diagnostics"
+>("workspace");
 
 const services = computed(() => {
   if (!runtime.snapshot) return [];
@@ -34,6 +41,7 @@ async function initializeProductState(): Promise<void> {
   await Promise.all([
     knowledge.initialize(workspaces.context.workspace_id),
     assistant.initialize(workspaces.context.workspace_id),
+    research.initialize(workspaces.context.workspace_id),
     memory.initialize(workspaces.context.workspace_id),
   ]);
 }
@@ -52,6 +60,7 @@ watch(
       void Promise.all([
         knowledge.initialize(workspaceId),
         assistant.initialize(workspaceId),
+        research.initialize(workspaceId),
         memory.initialize(workspaceId),
       ]);
     }
@@ -73,7 +82,13 @@ onMounted(() => {
 onBeforeUnmount(() => {
   runtime.stopPolling();
   knowledge.stopPolling();
+  research.stopPolling();
 });
+
+function openResearchDiagnostics(runId: string): void {
+  diagnostics.focusRun(runId);
+  activeView.value = "diagnostics";
+}
 
 async function createWorkspace(name: string, description: string | null): Promise<void> {
   try {
@@ -104,7 +119,7 @@ async function archiveWorkspace(workspaceId: string): Promise<void> {
   <main class="app-shell">
     <header class="topbar">
       <div>
-        <p class="eyebrow">NEXUS-BRAIN 2.0 · S7</p>
+        <p class="eyebrow">NEXUS-BRAIN 2.0 · S8</p>
         <strong>Knowledge → Reasoning → Action → Evaluation</strong>
       </div>
       <div class="topbar-actions">
@@ -117,6 +132,9 @@ async function archiveWorkspace(workspaceId: string): Promise<void> {
           </button>
           <button type="button" :class="{ active: activeView === 'assistant' }" @click="activeView = 'assistant'">
             Assistant
+          </button>
+          <button type="button" :class="{ active: activeView === 'research' }" @click="activeView = 'research'">
+            Research
           </button>
           <button type="button" :class="{ active: activeView === 'memory' }" @click="activeView = 'memory'">
             Memory
@@ -170,6 +188,13 @@ async function archiveWorkspace(workspaceId: string): Promise<void> {
       :has-generation-model="models.generationModels.length > 0 && Boolean(models.settings.default_generation_model_id)"
     />
 
+    <ResearchPanel
+      v-else-if="runtime.insideDesktop && activeView === 'research'"
+      :workspace-name="workspaces.activeWorkspace?.name ?? null"
+      :has-workspace="Boolean(workspaces.context.workspace_id)"
+      @open-diagnostics="openResearchDiagnostics"
+    />
+
     <MemoryPanel
       v-else-if="runtime.insideDesktop && activeView === 'memory'"
       :workspace-name="workspaces.activeWorkspace?.name ?? null"
@@ -180,8 +205,8 @@ async function archiveWorkspace(workspaceId: string): Promise<void> {
 
     <DiagnosticsPanel v-else-if="runtime.insideDesktop && activeView === 'diagnostics'" />
 
-    <p v-if="workspaces.error || models.error || knowledge.error || assistant.error || memory.error" class="error global-error">
-      {{ workspaces.error || models.error || knowledge.error || assistant.error || memory.error }}
+    <p v-if="workspaces.error || models.error || knowledge.error || assistant.error || research.error || memory.error" class="error global-error">
+      {{ workspaces.error || models.error || knowledge.error || assistant.error || research.error || memory.error }}
     </p>
     <p v-if="runtime.error || runtime.snapshot?.last_error" class="error global-error">
       {{ runtime.error || runtime.snapshot?.last_error }}

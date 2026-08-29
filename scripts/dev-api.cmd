@@ -8,7 +8,7 @@ if "%~1"=="" (
 )
 
 set "PY=.venv\Scripts\python.exe"
-set "PYTHONPATH=%CD%\apps\api\src;%CD%\packages\core\src"
+set "PYTHONPATH=%CD%\apps\api\src;%CD%\packages\core\src;%CD%\packages\agent_runtime\src"
 
 if not exist "%PY%" (
     echo ERROR: .venv does not exist. Run scripts\bootstrap.cmd first.
