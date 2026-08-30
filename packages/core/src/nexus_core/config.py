@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -71,6 +72,24 @@ class Settings(BaseSettings):
         return AppPaths.resolve(self.data_dir)
 
 
+class _ProductionSettings(Settings):
+    """Production settings disable dotenv while retaining normal environment-variable sources."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="NEXUS_",
+        env_file=None,
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
+    # Production sidecars must not inherit a repository/current-directory .env file.
+    # Runtime configuration is injected explicitly by the Desktop supervisor, while provider
+    # credentials remain in the OS credential store. Development/test retain .env convenience.
+    profile = os.environ.get("NEXUS_PROFILE", "dev").strip().lower()
+    if profile == "prod":
+        return _ProductionSettings()
     return Settings()

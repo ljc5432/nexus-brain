@@ -1,5 +1,4 @@
 use std::collections::VecDeque;
-use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -13,6 +12,7 @@ use tokio::sync::Mutex as AsyncMutex;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
+use super::layout::RuntimeLayout;
 use super::model::{
     LocalApiRequest, LocalApiResponse, LocalApiUploadRequest, RuntimeLogLine, RuntimeSnapshot,
     ServiceSnapshot, ServiceStatus,
@@ -22,7 +22,6 @@ use super::process::{spawn_process, ManagedProcess};
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(4);
-const QDRANT_VERSION: &str = "1.19.0";
 
 struct RuntimeInner {
     api: ServiceSnapshot,
@@ -41,6 +40,7 @@ pub struct RuntimeSupervisor {
     inner: AsyncMutex<RuntimeInner>,
     logs: Arc<Mutex<VecDeque<RuntimeLogLine>>>,
     http: Client,
+    layout: RuntimeLayout,
 }
 
 impl RuntimeSupervisor {
@@ -53,6 +53,7 @@ impl RuntimeSupervisor {
             .map_err(|error| format!("cannot create app data directory: {error}"))?;
 
         let first_run_completed = first_run_marker(&data_dir).exists();
+        let layout = RuntimeLayout::resolve(app)?;
         Ok(Self {
             inner: AsyncMutex::new(RuntimeInner {
                 api: ServiceSnapshot::stopped("api"),
@@ -77,6 +78,7 @@ impl RuntimeSupervisor {
                 .no_proxy()
                 .build()
                 .map_err(|error| format!("cannot create runtime HTTP client: {error}"))?,
+            layout,
         })
     }
 
@@ -104,8 +106,9 @@ impl RuntimeSupervisor {
     }
 
     async fn start_all_inner(&self) -> Result<(), String> {
-        let project_root = project_root()?;
-        let python = python_executable(&project_root)?;
+        let api_launch = self.layout.api();
+        let worker_launch = self.layout.worker();
+        let qdrant_launch = self.layout.qdrant();
 
         let api_port = allocate_loopback_port().map_err(|error| error.to_string())?;
         let worker_port = allocate_loopback_port().map_err(|error| error.to_string())?;
@@ -119,47 +122,38 @@ impl RuntimeSupervisor {
         std::fs::create_dir_all(data_dir.join("vector/qdrant"))
             .map_err(|error| format!("cannot create qdrant data directory: {error}"))?;
 
-        let pythonpath = format!(
-            "{};{};{};{}",
-            project_root.join("apps/api/src").display(),
-            project_root.join("apps/worker/src").display(),
-            project_root.join("packages/core/src").display(),
-            project_root.join("packages/agent_runtime/src").display()
-        );
-
         let qdrant_url = format!("http://127.0.0.1:{qdrant_http_port}");
+        let base_env = self.layout.process_environment();
+
+        let mut api_env = base_env.clone();
+        api_env.extend([
+            ("NEXUS_API_HOST".into(), "127.0.0.1".into()),
+            ("NEXUS_API_PORT".into(), api_port.to_string()),
+            ("NEXUS_DATA_DIR".into(), data_dir.display().to_string()),
+            ("NEXUS_RUNTIME_TOKEN".into(), token.clone()),
+            ("NEXUS_QDRANT_URL".into(), qdrant_url.clone()),
+        ]);
 
         self.mark_starting("api", format!("http://127.0.0.1:{api_port}"))
             .await;
         let api = spawn_process(
             "api",
-            &python,
-            &["-m".into(), "nexus_api.server".into()],
-            &project_root,
-            &[
-                ("PYTHONPATH".into(), pythonpath.clone()),
-                ("NEXUS_PROFILE".into(), "dev".into()),
-                ("NEXUS_API_HOST".into(), "127.0.0.1".into()),
-                ("NEXUS_API_PORT".into(), api_port.to_string()),
-                ("NEXUS_DATA_DIR".into(), data_dir.display().to_string()),
-                ("NEXUS_RUNTIME_TOKEN".into(), token.clone()),
-                ("NEXUS_QDRANT_URL".into(), qdrant_url.clone()),
-            ],
+            &api_launch.executable,
+            &api_launch.args,
+            &api_launch.cwd,
+            &api_env,
             Arc::clone(&self.logs),
         )?;
         self.store_process("api", api).await;
         self.wait_ready("api", &format!("http://127.0.0.1:{api_port}/health/ready"))
             .await?;
 
-        // S4 starts Qdrant before the worker because the durable ingestion consumer performs a
-        // vector-index readiness check during its own startup.
-        let qdrant_binary = qdrant_executable(&project_root)?;
         self.mark_starting("qdrant", qdrant_url.clone()).await;
         let qdrant = spawn_process(
             "qdrant",
-            &qdrant_binary,
-            &[],
-            qdrant_binary.parent().unwrap_or(&project_root),
+            &qdrant_launch.executable,
+            &qdrant_launch.args,
+            &qdrant_launch.cwd,
             &[
                 ("QDRANT__SERVICE__HOST".into(), "127.0.0.1".into()),
                 (
@@ -189,22 +183,23 @@ impl RuntimeSupervisor {
         self.wait_ready("qdrant", &format!("{qdrant_url}/readyz"))
             .await?;
 
+        let mut worker_env = base_env;
+        worker_env.extend([
+            ("NEXUS_WORKER_HOST".into(), "127.0.0.1".into()),
+            ("NEXUS_WORKER_PORT".into(), worker_port.to_string()),
+            ("NEXUS_DATA_DIR".into(), data_dir.display().to_string()),
+            ("NEXUS_RUNTIME_TOKEN".into(), token),
+            ("NEXUS_QDRANT_URL".into(), qdrant_url),
+        ]);
+
         self.mark_starting("worker", format!("http://127.0.0.1:{worker_port}"))
             .await;
         let worker = spawn_process(
             "worker",
-            &python,
-            &["-m".into(), "nexus_worker.server".into()],
-            &project_root,
-            &[
-                ("PYTHONPATH".into(), pythonpath),
-                ("NEXUS_PROFILE".into(), "dev".into()),
-                ("NEXUS_WORKER_HOST".into(), "127.0.0.1".into()),
-                ("NEXUS_WORKER_PORT".into(), worker_port.to_string()),
-                ("NEXUS_DATA_DIR".into(), data_dir.display().to_string()),
-                ("NEXUS_RUNTIME_TOKEN".into(), token.clone()),
-                ("NEXUS_QDRANT_URL".into(), qdrant_url),
-            ],
+            &worker_launch.executable,
+            &worker_launch.args,
+            &worker_launch.cwd,
+            &worker_env,
             Arc::clone(&self.logs),
         )?;
         self.store_process("worker", worker).await;
@@ -633,52 +628,6 @@ fn service_mut<'a>(inner: &'a mut RuntimeInner, service: &str) -> &'a mut Servic
         "qdrant" => &mut inner.qdrant,
         "worker" => &mut inner.worker,
         _ => unreachable!("unknown service"),
-    }
-}
-
-fn project_root() -> Result<PathBuf, String> {
-    if let Ok(override_root) = env::var("NEXUS_PROJECT_ROOT") {
-        return Ok(PathBuf::from(override_root));
-    }
-
-    // CARGO_MANIFEST_DIR = <repo>/apps/desktop/src-tauri in development.
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .canonicalize()
-        .map_err(|error| format!("cannot resolve repository root: {error}"))
-}
-
-fn python_executable(project_root: &Path) -> Result<PathBuf, String> {
-    let path = project_root.join(".venv/Scripts/python.exe");
-    if path.is_file() {
-        Ok(path)
-    } else {
-        Err(format!(
-            "Python runtime missing: {}. Run scripts\\bootstrap.cmd first.",
-            path.display()
-        ))
-    }
-}
-
-fn qdrant_executable(project_root: &Path) -> Result<PathBuf, String> {
-    if let Ok(path) = env::var("NEXUS_QDRANT_BINARY") {
-        let candidate = PathBuf::from(path);
-        if candidate.is_file() {
-            return Ok(candidate);
-        }
-    }
-
-    let path = project_root
-        .join("vendor/qdrant")
-        .join(QDRANT_VERSION)
-        .join("qdrant.exe");
-    if path.is_file() {
-        Ok(path)
-    } else {
-        Err(format!(
-            "Qdrant {QDRANT_VERSION} is missing: {}. Run scripts\\bootstrap-runtime.ps1.",
-            path.display()
-        ))
     }
 }
 
