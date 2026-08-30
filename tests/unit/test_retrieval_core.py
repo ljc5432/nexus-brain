@@ -11,9 +11,11 @@ from nexus_core.retrieval.context import assemble_context
 from nexus_core.retrieval.evaluation import evaluate_retrieval_case, summarize_benchmark
 from nexus_core.retrieval.fusion import reciprocal_rank_fusion
 from nexus_core.retrieval.lexical import build_fts_query, search_lexical
+from nexus_core.retrieval.rerank import DeterministicHybridReranker
 from nexus_core.retrieval.schemas import (
     ContextBundle,
     GoldenQueryCase,
+    RetrievalBenchmarkRequest,
     RetrievalRequest,
     RetrievalResponse,
     RetrievalTrace,
@@ -344,4 +346,201 @@ def test_retrieval_metrics_cover_recall_mrr_ndcg_and_context_precision() -> None
     assert metrics.reciprocal_rank == 0.5
     assert metrics.ndcg_at_5 > 0.0
     assert summary.recall_at_5 == 1.0
+    assert summary.evaluated_top_k == 5
+    assert summary.mrr_at_10 is None
     assert summary.gate_pass is True
+
+
+def _rerank_candidate(
+    chunk_id: str,
+    *,
+    text: str,
+    dense_rank: int | None,
+    lexical_rank: int | None,
+    fusion_score: float,
+) -> RetrievedChunk:
+    return RetrievedChunk(
+        chunk_id=chunk_id,
+        document_id="doc",
+        workspace_id="workspace-a",
+        chunk_index=0,
+        text=text,
+        char_count=len(text),
+        dense_rank=dense_rank,
+        lexical_rank=lexical_rank,
+        fusion_score=fusion_score,
+        rerank_score=fusion_score,
+        final_rank=1,
+    )
+
+
+def test_deterministic_hybrid_reranker_recovers_exact_identifier_candidate() -> None:
+    reranker = DeterministicHybridReranker()
+    candidates = [
+        _rerank_candidate(
+            "noise",
+            text="CTRE-VCRH residual routes and graph anomaly detection overview.",
+            dense_rank=2,
+            lexical_rank=1,
+            fusion_score=0.0325,
+        ),
+        _rerank_candidate(
+            "relevant",
+            text="G2N targets nodes in a graph collection and uses parent-graph context.",
+            dense_rank=1,
+            lexical_rank=8,
+            fusion_score=0.0301,
+        ),
+    ]
+
+    reranked = asyncio.run(reranker.rerank("CTRE-VCRH 中 G2N 针对哪一种目标场景\uff1f", candidates))
+
+    assert reranked[0].chunk_id == "relevant"
+    assert reranked[0].rerank_score > reranked[1].rerank_score
+    assert reranker.reranker_id == "deterministic-hybrid-v1"
+
+
+def test_deterministic_hybrid_reranker_does_not_flatten_dense_rank_one() -> None:
+    reranker = DeterministicHybridReranker()
+    candidates = [
+        _rerank_candidate(
+            "dual-channel-noise",
+            text="共享模型与残差分支的一般说明。",
+            dense_rank=4,
+            lexical_rank=1,
+            fusion_score=0.0320,
+        ),
+        _rerank_candidate(
+            "semantic-relevant",
+            text="冻结共享基础预测\uff0c使用门控限制残差修正\uff0c避免过度改写可靠预测。",
+            dense_rank=1,
+            lexical_rank=None,
+            fusion_score=0.0164,
+        ),
+    ]
+
+    reranked = asyncio.run(
+        reranker.rerank(
+            "模型如何在保留共享基础预测的同时\uff0c避免残差分支过度改写原本可靠的预测\uff1f",
+            candidates,
+        )
+    )
+
+    assert reranked[0].chunk_id == "semantic-relevant"
+
+
+def test_deterministic_hybrid_reranker_is_stable_for_equal_evidence() -> None:
+    reranker = DeterministicHybridReranker()
+    candidates = [
+        _rerank_candidate(
+            "first",
+            text="same evidence",
+            dense_rank=1,
+            lexical_rank=1,
+            fusion_score=0.03,
+        ),
+        _rerank_candidate(
+            "second",
+            text="same evidence",
+            dense_rank=1,
+            lexical_rank=1,
+            fusion_score=0.03,
+        ),
+    ]
+
+    reranked = asyncio.run(reranker.rerank("same evidence", candidates))
+
+    assert [item.chunk_id for item in reranked] == ["first", "second"]
+
+
+def test_retrieval_top_k_is_a_stable_prefix_of_the_same_ranked_pool(tmp_path: Path) -> None:
+    storage = StorageRuntime(tmp_path / "nexus.db")
+    try:
+        storage.initialize()
+        chunks = _seed_ready_document(storage)
+        vector = FakeVectorIndex(
+            [
+                VectorSearchHit(id=chunks[0].id, score=0.91, payload={}),
+                VectorSearchHit(id=chunks[1].id, score=0.82, payload={}),
+                VectorSearchHit(id=chunks[2].id, score=0.73, payload={}),
+            ]
+        )
+        with storage.session() as session:
+            service = RetrievalService(
+                session,
+                embedder=FakeEmbedder(),
+                vector_index=vector,
+            )
+            top_two = asyncio.run(
+                service.retrieve(
+                    RetrievalRequest(
+                        workspace_id="workspace-a",
+                        query="DOCUMENT_ENGINE_FAILED",
+                        top_k=2,
+                    )
+                )
+            )
+            top_three = asyncio.run(
+                service.retrieve(
+                    RetrievalRequest(
+                        workspace_id="workspace-a",
+                        query="DOCUMENT_ENGINE_FAILED",
+                        top_k=3,
+                    )
+                )
+            )
+
+        assert [item.chunk_id for item in top_two.hits] == [
+            item.chunk_id for item in top_three.hits[:2]
+        ]
+        assert top_two.trace.requested_top_k == 2
+        assert top_three.trace.requested_top_k == 3
+    finally:
+        storage.close()
+
+
+def test_benchmark_can_preserve_s5_top_k_while_evaluating_real_mrr_at_10(
+    tmp_path: Path,
+) -> None:
+    storage = StorageRuntime(tmp_path / "nexus.db")
+    try:
+        storage.initialize()
+        chunks = _seed_ready_document(storage)
+        vector = FakeVectorIndex(
+            [
+                VectorSearchHit(id=chunks[0].id, score=0.91, payload={}),
+                VectorSearchHit(id=chunks[1].id, score=0.82, payload={}),
+                VectorSearchHit(id=chunks[2].id, score=0.73, payload={}),
+            ]
+        )
+        with storage.session() as session:
+            service = RetrievalService(
+                session,
+                embedder=FakeEmbedder(),
+                vector_index=vector,
+            )
+            result = asyncio.run(
+                service.benchmark(
+                    RetrievalBenchmarkRequest(
+                        workspace_id="workspace-a",
+                        top_k=5,
+                        evaluation_top_k=10,
+                        cases=[
+                            GoldenQueryCase(
+                                id="g10-one",
+                                query="DOCUMENT_ENGINE_FAILED",
+                                relevant_chunk_ids=[chunks[1].id],
+                            )
+                        ],
+                    )
+                )
+            )
+
+        assert result.summary.evaluation_contract_version == "retrieval-eval-v2"
+        assert result.summary.requested_top_k == 5
+        assert result.summary.evaluated_top_k == 10
+        assert result.summary.recall_at_5 == 1.0
+        assert result.summary.mrr_at_10 is not None
+        assert result.summary.mrr_at_10 == result.summary.mrr
+    finally:
+        storage.close()

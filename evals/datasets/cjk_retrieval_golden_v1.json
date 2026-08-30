@@ -1,0 +1,61 @@
+{
+  "schema_version": "nexus-eval-dataset-v1",
+  "dataset_id": "cjk-retrieval-golden",
+  "version": "1.0.0",
+  "name": "CJK retrieval lexical contracts",
+  "description": "S10 deterministic Chinese and mixed-language lexical query contracts. Channel effectiveness can be bound separately through the cjk_channel adapter without changing this dataset.",
+  "cases": [
+    {
+      "case_id": "zh_laplace_transform",
+      "subject": "retrieval",
+      "adapter": "cjk_lexical_contract",
+      "input": {"query": "拉普拉斯变换"},
+      "expected": {"fts_terms": ["拉普拉", "普拉斯", "拉斯变", "斯变换"]},
+      "tags": ["cjk", "zh", "math"]
+    },
+    {
+      "case_id": "zh_fourier_transform",
+      "subject": "retrieval",
+      "adapter": "cjk_lexical_contract",
+      "input": {"query": "傅里叶变换"},
+      "expected": {"fts_terms": ["傅里叶", "里叶变", "叶变换"]},
+      "tags": ["cjk", "zh", "math"]
+    },
+    {
+      "case_id": "zh_research_graph",
+      "subject": "retrieval",
+      "adapter": "cjk_lexical_contract",
+      "input": {"query": "研究图证据关系"},
+      "expected": {"fts_terms": ["研究图", "究图证", "图证据", "证据关", "据关系"]},
+      "tags": ["cjk", "zh", "research"]
+    },
+    {
+      "case_id": "mixed_action_graph",
+      "subject": "retrieval",
+      "adapter": "cjk_lexical_contract",
+      "input": {"query": "ActionGraph 工具审批"},
+      "expected": {"fts_terms": ["ActionGraph", "工具审", "具审批"]},
+      "tags": ["cjk", "mixed", "action"]
+    },
+    {
+      "case_id": "mixed_mcp_policy",
+      "subject": "retrieval",
+      "adapter": "cjk_lexical_contract",
+      "input": {"query": "MCP Policy 外部工具"},
+      "expected": {"fts_terms": ["MCP", "Policy", "外部工", "部工具"]},
+      "tags": ["cjk", "mixed", "security"]
+    },
+    {
+      "case_id": "identifier_embedding_model",
+      "subject": "retrieval",
+      "adapter": "cjk_lexical_contract",
+      "input": {"query": "embedding_model 检索模型"},
+      "expected": {"fts_terms": ["embedding_model", "检索模", "索模型"]},
+      "tags": ["cjk", "mixed", "identifier"]
+    }
+  ],
+  "metadata": {
+    "stage": "S10",
+    "purpose": "measure lexical query construction before changing tokenizer strategy"
+  }
+}

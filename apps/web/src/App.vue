@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
+import ActionPanel from "./components/ActionPanel.vue";
 import DiagnosticsPanel from "./components/DiagnosticsPanel.vue";
+import EvaluationPanel from "./components/EvaluationPanel.vue";
 import ResearchPanel from "./components/ResearchPanel.vue";
 import KnowledgePanel from "./components/KnowledgePanel.vue";
 import MemoryPanel from "./components/MemoryPanel.vue";
@@ -10,8 +12,10 @@ import ModelSettingsPanel from "./components/ModelSettingsPanel.vue";
 import ServiceCard from "./components/ServiceCard.vue";
 import WorkspacePanel from "./components/WorkspacePanel.vue";
 import WorkspaceSidebar from "./components/WorkspaceSidebar.vue";
+import { useActionStore } from "./stores/action";
 import { useAssistantStore } from "./stores/assistant";
 import { useDiagnosticsStore } from "./stores/diagnostics";
+import { useEvaluationStore } from "./stores/evaluation";
 import { useKnowledgeStore } from "./stores/knowledge";
 import { useMemoryStore } from "./stores/memory";
 import { useModelStore } from "./stores/models";
@@ -24,11 +28,21 @@ const workspaces = useWorkspaceStore();
 const models = useModelStore();
 const knowledge = useKnowledgeStore();
 const memory = useMemoryStore();
+const action = useActionStore();
 const assistant = useAssistantStore();
 const diagnostics = useDiagnosticsStore();
+const evaluation = useEvaluationStore();
 const research = useResearchStore();
 const activeView = ref<
-  "workspace" | "knowledge" | "assistant" | "research" | "memory" | "models" | "diagnostics"
+  | "workspace"
+  | "knowledge"
+  | "assistant"
+  | "research"
+  | "action"
+  | "memory"
+  | "models"
+  | "evaluation"
+  | "diagnostics"
 >("workspace");
 
 const services = computed(() => {
@@ -42,7 +56,9 @@ async function initializeProductState(): Promise<void> {
     knowledge.initialize(workspaces.context.workspace_id),
     assistant.initialize(workspaces.context.workspace_id),
     research.initialize(workspaces.context.workspace_id),
+    action.initialize(workspaces.context.workspace_id),
     memory.initialize(workspaces.context.workspace_id),
+    evaluation.initialize(workspaces.context.workspace_id),
   ]);
 }
 
@@ -61,7 +77,9 @@ watch(
         knowledge.initialize(workspaceId),
         assistant.initialize(workspaceId),
         research.initialize(workspaceId),
+        action.initialize(workspaceId),
         memory.initialize(workspaceId),
+        evaluation.initialize(workspaceId),
       ]);
     }
   },
@@ -83,9 +101,10 @@ onBeforeUnmount(() => {
   runtime.stopPolling();
   knowledge.stopPolling();
   research.stopPolling();
+  action.stopPolling();
 });
 
-function openResearchDiagnostics(runId: string): void {
+function openRunDiagnostics(runId: string): void {
   diagnostics.focusRun(runId);
   activeView.value = "diagnostics";
 }
@@ -118,8 +137,8 @@ async function archiveWorkspace(workspaceId: string): Promise<void> {
 <template>
   <main class="app-shell">
     <header class="topbar">
-      <div>
-        <p class="eyebrow">NEXUS-BRAIN 2.0 · S8</p>
+      <div class="brand-block">
+        <p class="eyebrow">NEXUS-BRAIN 2.0 · S10</p>
         <strong>Knowledge → Reasoning → Action → Evaluation</strong>
       </div>
       <div class="topbar-actions">
@@ -136,11 +155,17 @@ async function archiveWorkspace(workspaceId: string): Promise<void> {
           <button type="button" :class="{ active: activeView === 'research' }" @click="activeView = 'research'">
             Research
           </button>
+          <button type="button" :class="{ active: activeView === 'action' }" @click="activeView = 'action'">
+            Action
+          </button>
           <button type="button" :class="{ active: activeView === 'memory' }" @click="activeView = 'memory'">
             Memory
           </button>
           <button type="button" :class="{ active: activeView === 'models' }" @click="activeView = 'models'">
             Models
+          </button>
+          <button type="button" :class="{ active: activeView === 'evaluation' }" @click="activeView = 'evaluation'">
+            Evaluation
           </button>
           <button type="button" :class="{ active: activeView === 'diagnostics' }" @click="activeView = 'diagnostics'">
             Diagnostics
@@ -192,7 +217,14 @@ async function archiveWorkspace(workspaceId: string): Promise<void> {
       v-else-if="runtime.insideDesktop && activeView === 'research'"
       :workspace-name="workspaces.activeWorkspace?.name ?? null"
       :has-workspace="Boolean(workspaces.context.workspace_id)"
-      @open-diagnostics="openResearchDiagnostics"
+      @open-diagnostics="openRunDiagnostics"
+    />
+
+    <ActionPanel
+      v-else-if="runtime.insideDesktop && activeView === 'action'"
+      :workspace-name="workspaces.activeWorkspace?.name ?? null"
+      :has-workspace="Boolean(workspaces.context.workspace_id)"
+      @open-diagnostics="openRunDiagnostics"
     />
 
     <MemoryPanel
@@ -203,10 +235,17 @@ async function archiveWorkspace(workspaceId: string): Promise<void> {
 
     <ModelSettingsPanel v-else-if="runtime.insideDesktop && activeView === 'models'" />
 
+    <EvaluationPanel
+      v-else-if="runtime.insideDesktop && activeView === 'evaluation'"
+      :workspace-name="workspaces.activeWorkspace?.name ?? null"
+      :has-workspace="Boolean(workspaces.context.workspace_id)"
+      @open-diagnostics="openRunDiagnostics"
+    />
+
     <DiagnosticsPanel v-else-if="runtime.insideDesktop && activeView === 'diagnostics'" />
 
-    <p v-if="workspaces.error || models.error || knowledge.error || assistant.error || research.error || memory.error" class="error global-error">
-      {{ workspaces.error || models.error || knowledge.error || assistant.error || research.error || memory.error }}
+    <p v-if="workspaces.error || models.error || knowledge.error || assistant.error || research.error || action.error || evaluation.error || memory.error" class="error global-error">
+      {{ workspaces.error || models.error || knowledge.error || assistant.error || research.error || action.error || evaluation.error || memory.error }}
     </p>
     <p v-if="runtime.error || runtime.snapshot?.last_error" class="error global-error">
       {{ runtime.error || runtime.snapshot?.last_error }}

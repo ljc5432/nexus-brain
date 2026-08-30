@@ -18,7 +18,7 @@ from nexus_core.retrieval.context import assemble_context
 from nexus_core.retrieval.evaluation import evaluate_retrieval_case, summarize_benchmark
 from nexus_core.retrieval.fusion import reciprocal_rank_fusion
 from nexus_core.retrieval.lexical import search_lexical
-from nexus_core.retrieval.rerank import IdentityReranker, Reranker
+from nexus_core.retrieval.rerank import DeterministicHybridReranker, Reranker
 from nexus_core.retrieval.schemas import (
     RetrievalBenchmarkRequest,
     RetrievalBenchmarkResponse,
@@ -30,6 +30,7 @@ from nexus_core.retrieval.schemas import (
 from nexus_core.storage.models import DocumentChunkModel, WorkspaceModel
 
 _MAX_EMBEDDING_TARGETS = 3
+_BENCHMARK_CANDIDATE_LIMIT = 20
 
 
 class QueryEmbedder(Protocol):
@@ -65,7 +66,7 @@ class RetrievalService:
         self.chunks = DocumentChunkRepository(session)
         self.embedder = embedder
         self.vector_index = vector_index
-        self.reranker = reranker or IdentityReranker()
+        self.reranker = reranker or DeterministicHybridReranker()
 
     async def retrieve(self, request: RetrievalRequest) -> RetrievalResponse:
         self._require_workspace(request.workspace_id)
@@ -189,6 +190,7 @@ class RetrievalService:
             trace=RetrievalTrace(
                 strategy_id="hybrid-rrf-v1",
                 reranker_id=self.reranker.reranker_id,
+                requested_top_k=request.top_k,
                 dense_candidates=len(dense_ids),
                 lexical_candidates=len(lexical_ids),
                 fused_candidates=len(fused),
@@ -231,20 +233,28 @@ class RetrievalService:
         request: RetrievalBenchmarkRequest,
     ) -> RetrievalBenchmarkResponse:
         self._require_workspace(request.workspace_id)
+        evaluation_top_k = request.evaluation_top_k or request.top_k
+        retrieval_top_k = max(5, request.top_k, evaluation_top_k)
         metrics = []
         for case in request.cases:
             result = await self.retrieve(
                 RetrievalRequest(
                     workspace_id=request.workspace_id,
                     query=case.query,
-                    top_k=max(5, request.top_k),
+                    top_k=retrieval_top_k,
+                    dense_limit=_BENCHMARK_CANDIDATE_LIMIT,
+                    lexical_limit=_BENCHMARK_CANDIDATE_LIMIT,
                 )
             )
             metrics.append(evaluate_retrieval_case(case, result))
         return RetrievalBenchmarkResponse(
             workspace_id=request.workspace_id,
             cases=metrics,
-            summary=summarize_benchmark(metrics),
+            summary=summarize_benchmark(
+                metrics,
+                requested_top_k=request.top_k,
+                evaluated_top_k=retrieval_top_k,
+            ),
         )
 
     def _require_workspace(self, workspace_id: str) -> WorkspaceModel:

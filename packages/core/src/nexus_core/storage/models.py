@@ -797,3 +797,413 @@ class ResearchReportModel(Base):
     citation_validation_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ActionRunModel(Base):
+    """Durable top-level ActionGraph run. S9 Batch 1 freezes persistence contracts only."""
+
+    __tablename__ = "action_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'running', 'waiting_approval', 'completed', "
+            "'failed', 'cancelled')",
+            name="ck_action_runs_status",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    goal: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    current_step: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    generation_model_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("model_profiles.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    plan_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    lock_owner: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ActionStepModel(Base):
+    __tablename__ = "action_steps"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'running', 'waiting_approval', 'completed', "
+            "'failed', 'cancelled')",
+            name="ck_action_steps_status",
+        ),
+        CheckConstraint("attempt_no >= 1", name="ck_action_steps_attempt_no"),
+        UniqueConstraint(
+            "run_id",
+            "step_key",
+            "attempt_no",
+            name="uq_action_steps_run_key_attempt",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    run_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("action_runs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    step_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    attempt_no: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ToolCallModel(Base):
+    __tablename__ = "tool_calls"
+    __table_args__ = (
+        CheckConstraint(
+            "risk IN ('read', 'write', 'destructive', 'external')",
+            name="ck_tool_calls_risk",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'waiting_approval', 'running', 'completed', 'failed', "
+            "'cancelled', 'rejected', 'denied')",
+            name="ck_tool_calls_status",
+        ),
+        CheckConstraint(
+            "policy_decision IS NULL OR policy_decision IN ('allow', 'approval_required', 'deny')",
+            name="ck_tool_calls_policy_decision",
+        ),
+        CheckConstraint("attempt_no >= 1", name="ck_tool_calls_attempt_no"),
+        UniqueConstraint("idempotency_key", name="uq_tool_calls_idempotency_key"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    run_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("action_runs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    step_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("action_steps.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    workspace_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    tool_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    risk: Mapped[str] = mapped_column(String(16), nullable=False)
+    args_json: Mapped[str] = mapped_column(Text, nullable=False)
+    args_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    attempt_no: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    policy_decision: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    policy_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    result_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    result_ref: Mapped[str | None] = mapped_column(String(700), nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ActionApprovalModel(Base):
+    __tablename__ = "action_approvals"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'resolved')",
+            name="ck_action_approvals_status",
+        ),
+        CheckConstraint(
+            "decision IS NULL OR decision IN ('approve', 'reject', 'edit')",
+            name="ck_action_approvals_decision",
+        ),
+        CheckConstraint(
+            "risk IN ('write', 'destructive', 'external')",
+            name="ck_action_approvals_risk",
+        ),
+        UniqueConstraint("tool_call_id", name="uq_action_approvals_tool_call"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    run_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("action_runs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    tool_call_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("tool_calls.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    workspace_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    decision: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    risk: Mapped[str] = mapped_column(String(16), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    affected_resource: Mapped[str | None] = mapped_column(String(700), nullable=True)
+    requested_args_json: Mapped[str] = mapped_column(Text, nullable=False)
+    resolved_args_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ArtifactModel(Base):
+    __tablename__ = "artifacts"
+    __table_args__ = (
+        CheckConstraint("current_version >= 1", name="ck_artifacts_current_version"),
+        UniqueConstraint(
+            "workspace_id",
+            "relative_path",
+            name="uq_artifacts_workspace_path",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    title: Mapped[str] = mapped_column(String(240), nullable=False)
+    relative_path: Mapped[str] = mapped_column(String(700), nullable=False)
+    media_type: Mapped[str] = mapped_column(String(120), nullable=False)
+    current_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by_action_run_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("action_runs.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ArtifactVersionModel(Base):
+    __tablename__ = "artifact_versions"
+    __table_args__ = (
+        CheckConstraint("version >= 1", name="ck_artifact_versions_version"),
+        CheckConstraint("byte_size >= 0", name="ck_artifact_versions_byte_size"),
+        UniqueConstraint(
+            "artifact_id",
+            "version",
+            name="uq_artifact_versions_artifact_version",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("artifacts.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    byte_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_by_tool_call_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("tool_calls.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class TaskModel(Base):
+    __tablename__ = "tasks"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('todo', 'in_progress', 'done', 'cancelled')",
+            name="ck_tasks_status",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    title: Mapped[str] = mapped_column(String(240), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="todo")
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by_action_run_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("action_runs.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class EvalRunModel(Base):
+    __tablename__ = "eval_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'running', 'completed', 'completed_with_errors', 'failed')",
+            name="ck_eval_runs_status",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    dataset_id: Mapped[str] = mapped_column(String(120), nullable=False)
+    dataset_version: Mapped[str] = mapped_column(String(80), nullable=False)
+    dataset_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    label: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    baseline_run_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("eval_runs.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    subject_snapshot_json: Mapped[str] = mapped_column(Text, nullable=False)
+    subject_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    aggregate_metrics_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class EvalCaseResultModel(Base):
+    __tablename__ = "eval_case_results"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('passed', 'failed', 'error', 'skipped')",
+            name="ck_eval_case_results_status",
+        ),
+        UniqueConstraint("eval_run_id", "case_id", name="uq_eval_case_results_run_case"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    eval_run_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("eval_runs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    case_id: Mapped[str] = mapped_column(String(120), nullable=False)
+    subject: Mapped[str] = mapped_column(String(24), nullable=False)
+    adapter: Mapped[str] = mapped_column(String(80), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    source_run_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    output_json: Mapped[str] = mapped_column(Text, nullable=False)
+    violations_json: Mapped[str] = mapped_column(Text, nullable=False)
+    duration_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class EvalMetricResultModel(Base):
+    __tablename__ = "eval_metric_results"
+    __table_args__ = (
+        CheckConstraint(
+            "aggregation IN ('mean', 'sum', 'min', 'max', 'last')",
+            name="ck_eval_metric_results_aggregation",
+        ),
+        CheckConstraint("sample_count >= 1", name="ck_eval_metric_results_sample_count"),
+        UniqueConstraint(
+            "eval_run_id",
+            "scope",
+            "metric_key",
+            name="uq_eval_metric_results_run_scope_key",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    eval_run_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("eval_runs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    case_result_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("eval_case_results.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    scope: Mapped[str] = mapped_column(String(160), nullable=False)
+    metric_key: Mapped[str] = mapped_column(String(120), nullable=False)
+    value: Mapped[float] = mapped_column(Float, nullable=False)
+    aggregation: Mapped[str] = mapped_column(String(16), nullable=False)
+    sample_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    metadata_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ReleaseGateRunModel(Base):
+    __tablename__ = "release_gate_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pass', 'warn', 'fail')",
+            name="ck_release_gate_runs_status",
+        ),
+        UniqueConstraint("eval_run_id", name="uq_release_gate_runs_eval_run"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    eval_run_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("eval_runs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    policy_id: Mapped[str] = mapped_column(String(120), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    strict: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    summary_json: Mapped[str] = mapped_column(Text, nullable=False)
+    violations_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class FeedbackCandidateModel(Base):
+    __tablename__ = "feedback_candidates"
+    __table_args__ = (
+        CheckConstraint(
+            "source_type IN ('assistant', 'research', 'action', 'evaluation')",
+            name="ck_feedback_candidates_source_type",
+        ),
+        CheckConstraint(
+            "rating IN ('up', 'down')",
+            name="ck_feedback_candidates_rating",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'confirmed', 'rejected')",
+            name="ck_feedback_candidates_status",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    source_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    source_run_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    rating: Mapped[str] = mapped_column(String(8), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    proposed_case_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    confirmed_case_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewer_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

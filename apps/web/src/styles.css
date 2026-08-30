@@ -2317,3 +2317,630 @@ button.danger:disabled {
   overflow-wrap: anywhere;
   white-space: normal;
 }
+
+/* S9 ActionGraph */
+.action-shell {
+  display: grid;
+  grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.action-sidebar,
+.action-main,
+.action-status-card,
+.action-section,
+.action-plan-card,
+.action-approval-card,
+.action-tool-card,
+.action-tool-directory article {
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--panel);
+}
+
+.action-sidebar {
+  position: sticky;
+  top: 16px;
+  padding: 14px;
+  max-height: calc(100vh - 40px);
+  overflow: auto;
+}
+
+.action-sidebar-head,
+.action-main-head,
+.action-section-head,
+.action-card-head,
+.action-status-title,
+.action-controls,
+.action-approval-actions,
+.action-composer-foot,
+.action-run-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.action-run-list,
+.action-detail,
+.action-plan-list,
+.action-tool-list,
+.action-tool-directory {
+  display: grid;
+  gap: 10px;
+}
+
+.action-run-list {
+  margin-top: 12px;
+}
+
+.action-run-row {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: transparent;
+}
+
+.action-run-row.active {
+  background: var(--panel-strong);
+}
+
+.action-main {
+  padding: 18px;
+}
+
+.action-composer {
+  margin: 16px 0;
+}
+
+.action-composer textarea,
+.action-edit-label textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+.action-composer-foot {
+  margin-top: 10px;
+}
+
+.action-detail {
+  margin-top: 14px;
+}
+
+.action-status-card,
+.action-section {
+  padding: 16px;
+}
+
+.action-status-card.waiting_approval,
+.action-approval-section {
+  border-color: color-mix(in srgb, currentColor 24%, var(--border));
+}
+
+.action-plan-list,
+.action-tool-directory {
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  margin-top: 12px;
+}
+
+.action-plan-card,
+.action-approval-card,
+.action-tool-card,
+.action-tool-directory article {
+  padding: 14px;
+}
+
+.action-tool-list,
+.action-approval-section article + article {
+  margin-top: 10px;
+}
+
+.action-status,
+.action-risk {
+  display: inline-flex;
+  width: fit-content;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border: 1px solid var(--border);
+}
+
+.action-status.completed,
+.action-status.allow {
+  font-weight: 700;
+}
+
+.action-status.failed,
+.action-status.cancelled,
+.action-risk.destructive {
+  font-weight: 700;
+}
+
+.action-risk.write,
+.action-risk.external,
+.action-status.waiting_approval {
+  font-weight: 700;
+}
+
+.action-edit-label {
+  display: grid;
+  gap: 7px;
+  margin-top: 10px;
+  font-weight: 600;
+}
+
+.action-approval-actions {
+  justify-content: flex-start;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+
+.action-kv {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+}
+
+.action-kv div {
+  display: grid;
+  gap: 3px;
+}
+
+.action-kv dt {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  opacity: 0.65;
+}
+
+.action-warning {
+  font-weight: 600;
+}
+
+.action-section pre {
+  overflow: auto;
+  max-height: 280px;
+}
+
+@media (max-width: 920px) {
+  .action-shell {
+    grid-template-columns: 1fr;
+  }
+
+  .action-sidebar {
+    position: static;
+    max-height: none;
+  }
+}
+
+/* S10 Evaluation Center */
+
+/* The Evaluation tab made the primary navigation wider than the earlier stages.
+   Reserve a stable brand column so the product name does not collapse into
+   several one-word lines when Evaluation is visible. */
+.brand-block {
+  flex: 0 0 190px;
+  min-width: 190px;
+}
+
+.brand-block .eyebrow {
+  white-space: nowrap;
+}
+
+.brand-block strong {
+  display: block;
+  max-width: 185px;
+  line-height: 1.4;
+}
+
+.topbar-actions {
+  min-width: 0;
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+.view-tabs {
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.evaluation-shell {
+  width: min(1240px, 100%);
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: minmax(250px, 300px) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+  min-height: 68vh;
+}
+
+.evaluation-sidebar,
+.evaluation-main {
+  min-width: 0;
+}
+
+/* Do not use the old light-theme fallbacks here. The application only defines
+   --surface / --surface-soft / --line for the current dark desktop shell. */
+.evaluation-sidebar {
+  position: sticky;
+  top: 16px;
+  max-height: calc(100vh - 40px);
+  overflow: auto;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 16px;
+  padding: 16px;
+  background: rgba(15, 23, 42, 0.72);
+  box-shadow: 0 18px 45px rgba(0, 0, 0, 0.16);
+}
+
+.evaluation-main {
+  display: grid;
+  gap: 16px;
+}
+
+.evaluation-main > .action-main-head {
+  align-items: flex-start;
+  padding: 4px 2px 2px;
+}
+
+.evaluation-main > .action-main-head h2 {
+  margin: 2px 0 8px;
+  line-height: 1.25;
+}
+
+/* Evaluation reuses Action section/run-row markup. The Action block still
+   references legacy --panel/--border aliases, so explicitly bind Evaluation
+   to the dark S10 visual tokens instead of allowing invalid/fallback styles. */
+.evaluation-shell .action-section {
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 16px;
+  background: rgba(15, 23, 42, 0.58);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.11);
+}
+
+.evaluation-shell .action-run-row {
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: rgba(255, 255, 255, 0.02);
+  color: #e5e7eb;
+}
+
+.evaluation-shell .action-run-row:not(:disabled):hover {
+  border-color: rgba(96, 165, 250, 0.38);
+  background: rgba(96, 165, 250, 0.07);
+}
+
+.evaluation-shell .action-run-row.active {
+  border-color: rgba(96, 165, 250, 0.5);
+  background: rgba(37, 99, 235, 0.16);
+}
+
+.evaluation-run-list,
+.evaluation-case-list,
+.evaluation-feedback-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.evaluation-run-list .empty-copy {
+  margin: 14px 2px 2px;
+}
+
+.evaluation-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.evaluation-form-grid label,
+.evaluation-bindings,
+.evaluation-compare-controls label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: #dbe4f0;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.evaluation-form-grid input,
+.evaluation-form-grid select,
+.evaluation-bindings textarea,
+.evaluation-compare-controls select {
+  width: 100%;
+  min-width: 0;
+}
+
+.evaluation-bindings {
+  margin-top: 12px;
+}
+
+.evaluation-bindings textarea {
+  min-height: 150px;
+  max-height: 320px;
+  line-height: 1.45;
+}
+
+.evaluation-run-actions,
+.evaluation-compare-controls,
+.evaluation-case-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.evaluation-run-actions {
+  justify-content: space-between;
+}
+
+.evaluation-strict {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  white-space: nowrap;
+  color: #dbe4f0;
+  font-size: 0.86rem;
+  font-weight: 650;
+}
+
+.evaluation-strict input {
+  width: auto;
+  min-width: 0;
+  margin: 0;
+  flex: 0 0 auto;
+  accent-color: #3b82f6;
+}
+
+.evaluation-compare-controls {
+  align-items: end;
+}
+
+.evaluation-compare-controls label {
+  flex: 1 1 260px;
+}
+
+.evaluation-compare-controls button {
+  flex: 0 0 auto;
+}
+
+.evaluation-gate {
+  display: inline-flex;
+  width: fit-content;
+  align-items: center;
+  padding: 3px 8px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  line-height: 1.2;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.evaluation-gate-hero {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  gap: 18px;
+  padding: 18px;
+  border-radius: 14px;
+  border: 1px solid currentColor;
+  background: rgba(255, 255, 255, 0.018);
+}
+
+.evaluation-gate-hero > div:first-child strong {
+  font-size: 2rem;
+  letter-spacing: 0.05em;
+}
+
+.evaluation-gate.pass,
+.evaluation-gate-hero.pass,
+.evaluation-rule-card.pass {
+  color: #86efac;
+}
+
+.evaluation-gate.fail,
+.evaluation-gate-hero.fail,
+.evaluation-rule-card.fail {
+  color: #fca5a5;
+}
+
+.evaluation-gate.warn,
+.evaluation-gate-hero.warn,
+.evaluation-rule-card.warn {
+  color: #fde68a;
+}
+
+.evaluation-gate-hero.pass {
+  background: rgba(34, 197, 94, 0.055);
+}
+
+.evaluation-gate-hero.fail {
+  background: rgba(239, 68, 68, 0.06);
+}
+
+.evaluation-gate-hero.warn {
+  background: rgba(245, 158, 11, 0.055);
+}
+
+.evaluation-metric-grid,
+.evaluation-rule-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.evaluation-metric-card,
+.evaluation-rule-card,
+.evaluation-case-card {
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 12px;
+  padding: 12px;
+  background: rgba(30, 41, 59, 0.38);
+}
+
+.evaluation-metric-card {
+  display: grid;
+  gap: 5px;
+}
+
+.evaluation-metric-card small,
+.evaluation-metric-card span,
+.evaluation-rule-card small,
+.evaluation-case-card small {
+  color: #9fb0c5;
+}
+
+.evaluation-metric-card strong {
+  font-size: 1.35rem;
+  color: #f8fafc;
+}
+
+.evaluation-rule-card {
+  display: grid;
+  gap: 4px;
+  border-left-width: 4px;
+}
+
+.evaluation-rule-card.hard {
+  font-weight: 700;
+}
+
+.evaluation-case-status.passed { color: #86efac; }
+.evaluation-case-status.failed,
+.evaluation-case-status.error { color: #fca5a5; }
+.evaluation-case-status.skipped { color: #fde68a; }
+
+.evaluation-violations {
+  margin: 10px 0 0;
+  padding-left: 20px;
+  color: #fca5a5;
+}
+
+.evaluation-case-actions {
+  align-items: flex-start;
+}
+
+.evaluation-case-actions details {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.evaluation-case-actions summary {
+  cursor: pointer;
+  color: #93c5fd;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.evaluation-case-actions pre {
+  margin-top: 8px;
+}
+
+.evaluation-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 14px;
+  font-size: 0.88rem;
+}
+
+.evaluation-table th,
+.evaluation-table td {
+  text-align: left;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  padding: 9px 8px;
+}
+
+.evaluation-table th {
+  color: #9fb0c5;
+  font-size: 0.76rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.evaluation-table tbody tr:hover {
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.evaluation-main code {
+  color: #bfdbfe;
+}
+
+@media (max-width: 1180px) {
+  .topbar {
+    align-items: flex-start;
+  }
+
+  .brand-block {
+    flex-basis: 170px;
+    min-width: 170px;
+  }
+
+  .view-tabs button {
+    padding-left: 9px;
+    padding-right: 9px;
+  }
+}
+
+@media (max-width: 980px) {
+  .topbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .brand-block {
+    flex: none;
+    min-width: 0;
+  }
+
+  .brand-block strong {
+    max-width: none;
+  }
+
+  .topbar-actions,
+  .view-tabs {
+    justify-content: flex-start;
+  }
+
+  .evaluation-shell {
+    grid-template-columns: 1fr;
+  }
+
+  .evaluation-sidebar {
+    position: static;
+    max-height: none;
+  }
+
+  .evaluation-form-grid,
+  .evaluation-gate-hero {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .evaluation-run-actions,
+  .evaluation-compare-controls {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .evaluation-strict {
+    margin-right: 0;
+  }
+
+  .evaluation-compare-controls label,
+  .evaluation-compare-controls button {
+    width: 100%;
+    flex: none;
+  }
+}

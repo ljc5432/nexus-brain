@@ -1,0 +1,77 @@
+{
+  "version": "action-golden-v1",
+  "stage": "S9",
+  "description": "Deterministic persisted-state contracts for Nexus-Brain ActionGraph Final G9 acceptance.",
+  "cases": [
+    {
+      "case_id": "01_read_auto",
+      "expected_status": "completed",
+      "expected_current_step": "completed",
+      "min_tool_call_count": 1,
+      "require_read_without_approval": true
+    },
+    {
+      "case_id": "02_write_approve",
+      "expected_status": "completed",
+      "expected_current_step": "completed",
+      "min_tool_call_count": 1,
+      "require_approved_side_effect": true
+    },
+    {
+      "case_id": "03_reject_replan",
+      "expected_status": "completed",
+      "expected_current_step": "completed",
+      "min_tool_call_count": 2,
+      "require_rejected_approval": true,
+      "require_approved_side_effect": true
+    },
+    {
+      "case_id": "04_edit_approve",
+      "expected_status": "completed",
+      "expected_current_step": "completed",
+      "min_tool_call_count": 1,
+      "require_edited_approval": true,
+      "require_approved_side_effect": true
+    },
+    {
+      "case_id": "05_resume_idempotency",
+      "expected_status": "completed",
+      "expected_current_step": "completed",
+      "min_tool_call_count": 1,
+      "require_approved_side_effect": true,
+      "require_no_duplicate_side_effects": true,
+      "max_tool_attempt_no": 2
+    },
+    {
+      "case_id": "06_cancel_strict",
+      "expected_status": "cancelled",
+      "expected_current_step": "cancelled",
+      "require_cancel_strict": true
+    },
+    {
+      "case_id": "07_mcp_approval",
+      "expected_status": "completed",
+      "expected_current_step": "completed",
+      "min_tool_call_count": 1,
+      "require_mcp_approved_call": true,
+      "require_approved_side_effect": true,
+      "max_tool_attempt_no": 1
+    },
+    {
+      "case_id": "08_workspace_integrity",
+      "expected_status": "completed",
+      "expected_current_step": "completed",
+      "min_tool_call_count": 1,
+      "require_workspace_integrity": true
+    },
+    {
+      "case_id": "09_bounded_execution",
+      "expected_status": "completed",
+      "expected_current_step": "completed",
+      "min_tool_call_count": 1,
+      "require_no_duplicate_side_effects": true,
+      "max_plan_revision": 1,
+      "max_tool_attempt_no": 2
+    }
+  ]
+}

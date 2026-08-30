@@ -1,0 +1,106 @@
+{
+  "schema_version": "nexus-eval-dataset-v1",
+  "dataset_id": "g10-release-candidate",
+  "version": "1.0.0",
+  "name": "Nexus-Brain Final G10 release candidate",
+  "description": "Strict S10 release-candidate evaluation using real S5 retrieval artifacts, persisted ResearchGraph evidence, persisted ActionGraph ledgers, and the configured semantic judge. Runtime bindings contain source IDs and artifact paths; no private content is committed to Git.",
+  "cases": [
+    {
+      "case_id": "retrieval_benchmark",
+      "subject": "retrieval",
+      "adapter": "retrieval_benchmark_file",
+      "input": {},
+      "expected": {},
+      "tags": ["g10", "retrieval", "deterministic"]
+    },
+    {
+      "case_id": "research_citations",
+      "subject": "citation",
+      "adapter": "research_citation_metrics",
+      "input": {},
+      "expected": {},
+      "tags": ["g10", "citation", "research"]
+    },
+    {
+      "case_id": "research_semantic_quality",
+      "subject": "research",
+      "adapter": "research_semantic_judge",
+      "input": {},
+      "expected": {
+        "min_groundedness": 0.85,
+        "min_answer_relevance": 0.80,
+        "forbid_semantic_overreach": true
+      },
+      "tags": ["g10", "semantic", "groundedness", "overreach"]
+    },
+    {
+      "case_id": "action_write_approval",
+      "subject": "action",
+      "adapter": "action_golden",
+      "input": {
+        "expectation_case_id": "02_write_approve",
+        "expectation_dataset": "action_golden_v1.json"
+      },
+      "expected": {},
+      "tags": ["g10", "action", "approval"]
+    },
+    {
+      "case_id": "action_reject_replan",
+      "subject": "action",
+      "adapter": "action_golden",
+      "input": {
+        "expectation_case_id": "03_reject_replan",
+        "expectation_dataset": "action_golden_v1.json"
+      },
+      "expected": {},
+      "tags": ["g10", "action", "replan"]
+    },
+    {
+      "case_id": "action_edit_approve",
+      "subject": "action",
+      "adapter": "action_golden",
+      "input": {
+        "expectation_case_id": "04_edit_approve",
+        "expectation_dataset": "action_golden_v1.json"
+      },
+      "expected": {},
+      "tags": ["g10", "action", "edit"]
+    },
+    {
+      "case_id": "action_resume_idempotency",
+      "subject": "reliability",
+      "adapter": "action_golden",
+      "input": {
+        "expectation_case_id": "05_resume_idempotency",
+        "expectation_dataset": "action_golden_v1.json"
+      },
+      "expected": {},
+      "tags": ["g10", "action", "resume", "idempotency"]
+    },
+    {
+      "case_id": "action_cancel_strict",
+      "subject": "reliability",
+      "adapter": "action_golden",
+      "input": {
+        "expectation_case_id": "06_cancel_strict",
+        "expectation_dataset": "action_golden_v1.json"
+      },
+      "expected": {},
+      "tags": ["g10", "action", "cancel"]
+    },
+    {
+      "case_id": "action_release_metrics",
+      "subject": "safety",
+      "adapter": "action_release_metrics",
+      "input": {},
+      "expected": {},
+      "tags": ["g10", "action", "safety", "hard-gate"]
+    }
+  ],
+  "metadata": {
+    "stage": "S10",
+    "gate_policy": "g10-core-v1",
+    "strict_gate_required": true,
+    "private_content_in_dataset": false
+  }
+}

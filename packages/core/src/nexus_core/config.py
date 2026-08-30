@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     qdrant_url: str | None = None
     ingestion_poll_interval_seconds: float = Field(default=0.75, ge=0.1, le=10.0)
     research_poll_interval_seconds: float = Field(default=0.75, ge=0.1, le=10.0)
+    action_poll_interval_seconds: float = Field(default=0.75, ge=0.1, le=10.0)
     max_upload_bytes: int = Field(default=20 * 1024 * 1024, ge=1_048_576, le=104_857_600)
     chunk_size_chars: int = Field(default=1800, ge=200, le=20_000)
     chunk_overlap_chars: int = Field(default=200, ge=0, le=5_000)

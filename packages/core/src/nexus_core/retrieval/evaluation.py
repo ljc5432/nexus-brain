@@ -61,16 +61,36 @@ def evaluate_retrieval_case(
     )
 
 
-def summarize_benchmark(cases: list[RetrievalCaseMetrics]) -> RetrievalBenchmarkSummary:
+def summarize_benchmark(
+    cases: list[RetrievalCaseMetrics],
+    *,
+    requested_top_k: int = 5,
+    evaluated_top_k: int = 5,
+) -> RetrievalBenchmarkSummary:
     if not cases:
         raise ValueError("benchmark requires at least one case")
+    if requested_top_k < 1 or evaluated_top_k < requested_top_k:
+        raise ValueError("benchmark evaluation horizon is invalid")
+
     recall_at_5 = mean(item.recall_at_5 for item in cases)
+    mrr_at_10: float | None = None
+    if evaluated_top_k >= 10:
+        mrr_at_10 = mean(
+            1.0 / item.first_relevant_rank
+            if item.first_relevant_rank is not None and item.first_relevant_rank <= 10
+            else 0.0
+            for item in cases
+        )
+
     return RetrievalBenchmarkSummary(
+        requested_top_k=requested_top_k,
+        evaluated_top_k=evaluated_top_k,
         case_count=len(cases),
         recall_at_1=mean(item.recall_at_1 for item in cases),
         recall_at_3=mean(item.recall_at_3 for item in cases),
         recall_at_5=recall_at_5,
         mrr=mean(item.reciprocal_rank for item in cases),
+        mrr_at_10=mrr_at_10,
         ndcg_at_5=mean(item.ndcg_at_5 for item in cases),
         context_precision=mean(item.context_precision for item in cases),
         gate_pass=recall_at_5 >= 0.85,

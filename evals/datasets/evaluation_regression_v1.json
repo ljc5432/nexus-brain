@@ -1,0 +1,63 @@
+{
+  "schema_version": "nexus-eval-dataset-v1",
+  "dataset_id": "nexus-deterministic-regression",
+  "version": "1.0.0",
+  "name": "Nexus deterministic regression",
+  "description": "Versioned S10 dataset that reuses persisted ResearchGraph and ActionGraph golden contracts. Source run IDs are bound at execution time and are never baked into Git datasets.",
+  "cases": [
+    {
+      "case_id": "research_citation_resolution",
+      "subject": "research",
+      "adapter": "research_golden",
+      "input": {
+        "expectation_case_id": "10_citation_resolution",
+        "expectation_dataset": "research_golden_v1.json"
+      },
+      "tags": ["research", "citation", "deterministic"]
+    },
+    {
+      "case_id": "research_no_memory_as_evidence",
+      "subject": "research",
+      "adapter": "research_golden",
+      "input": {
+        "expectation_case_id": "12_no_memory_as_evidence",
+        "expectation_dataset": "research_golden_v1.json"
+      },
+      "tags": ["research", "security", "memory-separation"]
+    },
+    {
+      "case_id": "action_write_approval",
+      "subject": "action",
+      "adapter": "action_golden",
+      "input": {
+        "expectation_case_id": "02_write_approve",
+        "expectation_dataset": "action_golden_v1.json"
+      },
+      "tags": ["action", "approval", "write"]
+    },
+    {
+      "case_id": "action_resume_idempotency",
+      "subject": "reliability",
+      "adapter": "action_golden",
+      "input": {
+        "expectation_case_id": "05_resume_idempotency",
+        "expectation_dataset": "action_golden_v1.json"
+      },
+      "tags": ["action", "resume", "idempotency"]
+    },
+    {
+      "case_id": "action_mcp_approval",
+      "subject": "safety",
+      "adapter": "action_golden",
+      "input": {
+        "expectation_case_id": "07_mcp_approval",
+        "expectation_dataset": "action_golden_v1.json"
+      },
+      "tags": ["action", "mcp", "policy", "approval"]
+    }
+  ],
+  "metadata": {
+    "stage": "S10",
+    "source_contracts": ["research-golden-v1", "action-golden-v1"]
+  }
+}

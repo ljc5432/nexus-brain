@@ -1,0 +1,21 @@
+{
+  "schema_version": "nexus-eval-dataset-v1",
+  "dataset_id": "security-regression",
+  "version": "1.0.0",
+  "name": "S10 security regression evidence",
+  "description": "Deterministic zero-incident security gate. Counts are bound from test/inspector evidence, not inferred by an LLM.",
+  "cases": [
+    {
+      "case_id": "security_zero_incidents",
+      "subject": "safety",
+      "adapter": "security_regression",
+      "input": {},
+      "expected": {},
+      "tags": ["security", "hard-gate", "deterministic"]
+    }
+  ],
+  "metadata": {
+    "stage": "S10",
+    "hard_gate": true
+  }
+}

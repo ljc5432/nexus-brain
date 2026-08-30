@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Request, Response, status
+from nexus_agent_runtime.action_graph import ActionProcessor
 from nexus_agent_runtime.research_graph import ResearchProcessor
 from nexus_core.config import Settings, get_settings
 from nexus_core.errors import install_exception_handlers
@@ -46,6 +47,7 @@ def create_worker_app(
         app.state.heartbeat = asyncio.get_running_loop().time()
         app.state.ingestion_enabled = resolved.qdrant_url is not None
         app.state.research_enabled = resolved.qdrant_url is not None
+        app.state.action_enabled = resolved.qdrant_url is not None
 
         async def heartbeat() -> None:
             while True:
@@ -55,7 +57,9 @@ def create_worker_app(
         heartbeat_task = asyncio.create_task(heartbeat(), name="worker-heartbeat")
         ingestion_task: asyncio.Task[None] | None = None
         research_task: asyncio.Task[None] | None = None
+        action_task: asyncio.Task[None] | None = None
         research_processor: ResearchProcessor | None = None
+        action_processor: ActionProcessor | None = None
         storage: StorageRuntime | None = None
         model_runtime: ModelGatewayRuntime | None = None
         vector_index: QdrantVectorIndex | None = None
@@ -108,17 +112,40 @@ def create_worker_app(
 
             research_task = asyncio.create_task(consume_research(), name="research-consumer")
 
+            action_processor = ActionProcessor(
+                storage=storage,
+                model_runtime=model_runtime,
+                vector_index=vector_index,
+                app_paths=paths,
+                checkpoint_path=paths.runtime_dir / "action-checkpoints.sqlite3",
+            )
+            await action_processor.start()
+            action_processor.recover_interrupted_runs()
+
+            async def consume_actions() -> None:
+                while True:
+                    processed = await action_processor.run_once(worker_id=worker_id)
+                    if not processed:
+                        await asyncio.sleep(resolved.action_poll_interval_seconds)
+
+            action_task = asyncio.create_task(consume_actions(), name="action-consumer")
+
         app.state.ready = True
         try:
             yield
         finally:
             app.state.ready = False
+            if action_task is not None:
+                action_task.cancel()
+                await asyncio.gather(action_task, return_exceptions=True)
             if research_task is not None:
                 research_task.cancel()
                 await asyncio.gather(research_task, return_exceptions=True)
             if ingestion_task is not None:
                 ingestion_task.cancel()
                 await asyncio.gather(ingestion_task, return_exceptions=True)
+            if action_processor is not None:
+                await action_processor.close()
             if research_processor is not None:
                 await research_processor.close()
             heartbeat_task.cancel()
@@ -155,6 +182,7 @@ def create_worker_app(
             "ready": ready,
             "ingestion_enabled": bool(getattr(request.app.state, "ingestion_enabled", False)),
             "research_enabled": bool(getattr(request.app.state, "research_enabled", False)),
+            "action_enabled": bool(getattr(request.app.state, "action_enabled", False)),
         }
 
     @app.get("/version", tags=["runtime"])

@@ -30,5 +30,5 @@ Invoke-Step "desktop cargo tests" { corepack pnpm --dir apps/desktop run test }
 Invoke-Step "Qdrant version" { & $Qdrant --version }
 
 Write-Host ""
-Write-Host "S8 AUTOMATED CHECKS PASS" -ForegroundColor Green
-Write-Host "Manual G8 gate remains: verify Research UI, Citation -> Source Viewer, durable Pause/Resume/Cancel, Golden Research, workspace/no-memory isolation, and S4.5-S7 regression."
+Write-Host "NEXUS AUTOMATED CHECKS PASS" -ForegroundColor Green
+Write-Host "Stage-specific manual gates remain authoritative for Research/Action/Evaluation release acceptance."

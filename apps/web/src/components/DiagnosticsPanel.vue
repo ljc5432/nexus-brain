@@ -92,8 +92,8 @@ onMounted(() => {
 
     <p v-if="diagnostics.error" class="error">{{ diagnostics.error }}</p>
     <div v-if="diagnostics.focusRunId" class="diagnostics-focus-banner">
-      <span>Focused Research run <code>{{ diagnostics.focusRunId }}</code></span>
-      <button type="button" class="secondary small" @click="diagnostics.clearFocusRun">Show all traces</button>
+      <span>Focused run <code>{{ diagnostics.focusRunId }}</code></span>
+      <button type="button" class="secondary small" @click="diagnostics.clearFocusRun">Clear run focus</button>
     </div>
     <p v-if="diagnostics.lastExport" class="diagnostics-export-result">
       Exported {{ diagnostics.lastExport.event_count }} events to

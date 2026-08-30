@@ -60,6 +60,7 @@ class ContextBundle(BaseModel):
 class RetrievalTrace(BaseModel):
     strategy_id: str
     reranker_id: str
+    requested_top_k: int = Field(default=5, ge=1, le=20)
     dense_candidates: int = Field(ge=0)
     lexical_candidates: int = Field(ge=0)
     fused_candidates: int = Field(ge=0)
@@ -99,6 +100,7 @@ class RetrievalBenchmarkRequest(BaseModel):
     workspace_id: str = Field(min_length=1, max_length=36)
     cases: list[GoldenQueryCase] = Field(min_length=1, max_length=200)
     top_k: int = Field(default=5, ge=1, le=20)
+    evaluation_top_k: int | None = Field(default=None, ge=1, le=20)
 
 
 class RetrievalCaseMetrics(BaseModel):
@@ -113,11 +115,15 @@ class RetrievalCaseMetrics(BaseModel):
 
 
 class RetrievalBenchmarkSummary(BaseModel):
+    evaluation_contract_version: str = "retrieval-eval-v2"
+    requested_top_k: int = Field(ge=1, le=20)
+    evaluated_top_k: int = Field(ge=1, le=20)
     case_count: int = Field(ge=1)
     recall_at_1: float = Field(ge=0.0, le=1.0)
     recall_at_3: float = Field(ge=0.0, le=1.0)
     recall_at_5: float = Field(ge=0.0, le=1.0)
     mrr: float = Field(ge=0.0, le=1.0)
+    mrr_at_10: float | None = Field(default=None, ge=0.0, le=1.0)
     ndcg_at_5: float = Field(ge=0.0, le=1.0)
     context_precision: float = Field(ge=0.0, le=1.0)
     gate_recall_at_5_target: float = Field(default=0.85, ge=0.0, le=1.0)

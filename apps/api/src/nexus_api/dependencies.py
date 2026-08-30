@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, Header, HTTPException, Request
+from nexus_core.action import ActionService, ToolRegistry, build_builtin_tool_registry
 from nexus_core.assistant.service import AssistantService
 from nexus_core.config import Settings
 from nexus_core.errors import ApiError
+from nexus_core.evaluation import EvaluationService
 from nexus_core.knowledge.service import KnowledgeService
 from nexus_core.knowledge.vector_index import QdrantVectorIndex
 from nexus_core.memory.service import MemoryService
@@ -132,6 +135,34 @@ def get_research_service(
     return ResearchService(session)
 
 
+def get_action_registry(request: Request) -> ToolRegistry:
+    registry = getattr(request.app.state, "action_registry", None)
+    if registry is None:
+        registry = build_builtin_tool_registry()
+        request.app.state.action_registry = registry
+    if not isinstance(registry, ToolRegistry):
+        raise RuntimeError("action tool registry is not initialized correctly")
+    return registry
+
+
+def get_action_service(
+    session: Annotated[Session, Depends(get_session)],
+    registry: Annotated[ToolRegistry, Depends(get_action_registry)],
+) -> ActionService:
+    return ActionService(session, registry=registry)
+
+
+def get_evaluation_service(
+    storage: Annotated[StorageRuntime, Depends(get_storage)],
+    runtime: Annotated[ModelGatewayRuntime, Depends(get_model_runtime)],
+) -> EvaluationService:
+    return EvaluationService(
+        storage=storage,
+        model_runtime=runtime,
+        repository_root=Path.cwd(),
+    )
+
+
 def get_assistant_service(
     session: Annotated[Session, Depends(get_session)],
     retrieval: Annotated[RetrievalService, Depends(get_retrieval_service)],
@@ -149,5 +180,8 @@ RetrievalServiceDependency = Annotated[RetrievalService, Depends(get_retrieval_s
 MemoryServiceDependency = Annotated[MemoryService, Depends(get_memory_service)]
 AssistantServiceDependency = Annotated[AssistantService, Depends(get_assistant_service)]
 ResearchServiceDependency = Annotated[ResearchService, Depends(get_research_service)]
+ActionRegistryDependency = Annotated[ToolRegistry, Depends(get_action_registry)]
+ActionServiceDependency = Annotated[ActionService, Depends(get_action_service)]
+EvaluationServiceDependency = Annotated[EvaluationService, Depends(get_evaluation_service)]
 
 DiagnosticsServiceDependency = Annotated[DiagnosticsService, Depends(get_diagnostics_service)]

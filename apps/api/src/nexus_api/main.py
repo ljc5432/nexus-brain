@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import Depends, FastAPI, Request, Response, status
+from nexus_core.action import ToolRegistry, build_builtin_tool_registry
 from nexus_core.config import Settings, get_settings
 from nexus_core.errors import install_exception_handlers
 from nexus_core.http_middleware import RequestContextMiddleware
@@ -25,8 +26,10 @@ from nexus_core.runtime_auth import require_runtime_token, runtime_token_header
 from nexus_core.storage import StorageRuntime
 
 from nexus_api.dependencies import require_product_runtime_token
+from nexus_api.routes.action import router as action_router
 from nexus_api.routes.assistant import router as assistant_router
 from nexus_api.routes.diagnostics import router as diagnostics_router
+from nexus_api.routes.evaluation import router as evaluation_router
 from nexus_api.routes.knowledge import router as knowledge_router
 from nexus_api.routes.memory import router as memory_router
 from nexus_api.routes.model_gateway import router as model_gateway_router
@@ -46,8 +49,9 @@ def create_app(
     shutdown_callback: ShutdownCallback | None = None,
     credential_store: CredentialStore | None = None,
     model_http_client: httpx.AsyncClient | None = None,
+    action_registry: ToolRegistry | None = None,
 ) -> FastAPI:
-    """Create the FastAPI sidecar with S8 ResearchGraph and the closed S0-S7 foundations.
+    """Create the FastAPI sidecar with S10 Evaluation and the closed S0-S9 foundations.
 
     SQLite remains the business source of truth, Qdrant remains a rebuildable retrieval index, and
     provider credentials stay in the operating-system credential store. Injected test hooks keep
@@ -118,6 +122,7 @@ def create_app(
         )
 
         app.state.storage = storage
+        app.state.action_registry = action_registry or build_builtin_tool_registry()
         app.state.model_runtime = model_runtime
         app.state.vector_index = vector_index
         app.state.ready = True
@@ -155,6 +160,8 @@ def create_app(
     app.include_router(assistant_router, dependencies=product_dependencies)
     app.include_router(memory_router, dependencies=product_dependencies)
     app.include_router(research_router, dependencies=product_dependencies)
+    app.include_router(action_router, dependencies=product_dependencies)
+    app.include_router(evaluation_router, dependencies=product_dependencies)
     app.include_router(diagnostics_router, dependencies=product_dependencies)
 
     @app.get("/health/live", tags=["runtime"])
@@ -199,7 +206,7 @@ def create_app(
 
     @app.get("/foundation", tags=["foundation"])
     async def foundation() -> dict[str, str]:
-        return {"status": "ok", "profile": resolved.profile, "stage": "S8"}
+        return {"status": "ok", "profile": resolved.profile, "stage": "S10"}
 
     return app
 

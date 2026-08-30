@@ -1,0 +1,37 @@
+{
+  "schema_version": "nexus-eval-dataset-v1",
+  "dataset_id": "semantic-judge-golden",
+  "version": "1.0.0",
+  "name": "Semantic judge regression contracts",
+  "description": "S10 semantic quality contracts. Question, answer and canonical evidence are supplied at runtime through bindings so private workspace content is not committed to Git.",
+  "cases": [
+    {
+      "case_id": "assistant_groundedness",
+      "subject": "citation",
+      "adapter": "semantic_judge",
+      "input": {"mode": "answer"},
+      "expected": {
+        "min_groundedness": 0.85,
+        "min_answer_relevance": 0.80,
+        "forbid_semantic_overreach": true
+      },
+      "tags": ["semantic", "groundedness", "answer-relevance"]
+    },
+    {
+      "case_id": "research_semantic_overreach",
+      "subject": "research",
+      "adapter": "semantic_judge",
+      "input": {"mode": "research_overreach"},
+      "expected": {
+        "min_groundedness": 0.85,
+        "min_research_semantic_quality": 0.85,
+        "forbid_semantic_overreach": true
+      },
+      "tags": ["semantic", "research", "overreach"]
+    }
+  ],
+  "metadata": {
+    "stage": "S10",
+    "judge_prompt_version": "semantic-judge-v1"
+  }
+}
