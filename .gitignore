@@ -56,7 +56,8 @@ Thumbs.db
 
 # Release/build output
 build/
-release/
+/release/*
+!/release/version.json
 *.exe
 *.msi
 *.msix

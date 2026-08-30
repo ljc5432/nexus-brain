@@ -22,6 +22,7 @@ from nexus_core.observability.retention import (
     DEFAULT_LOG_RETENTION_DAYS,
     cleanup_observability_storage,
 )
+from nexus_core.release_identity import PRODUCT_VERSION, release_identity_payload
 from nexus_core.runtime_auth import require_runtime_token, runtime_token_header
 from nexus_core.storage import StorageRuntime
 
@@ -39,7 +40,6 @@ from nexus_api.routes.retrieval import router as retrieval_router
 from nexus_api.routes.storage import router as storage_router
 from nexus_api.routes.workspaces import router as workspace_router
 
-APP_VERSION = "0.8.0"
 ShutdownCallback = Callable[[], None]
 
 
@@ -139,7 +139,7 @@ def create_app(
 
     app = FastAPI(
         title="Nexus-Brain API",
-        version=APP_VERSION,
+        version=PRODUCT_VERSION,
         docs_url="/docs" if resolved.profile != "prod" else None,
         redoc_url=None,
         lifespan=lifespan,
@@ -189,11 +189,14 @@ def create_app(
 
     @app.get("/version", tags=["runtime"])
     async def version() -> dict[str, str]:
-        return {
-            "service": "api",
-            "version": APP_VERSION,
-            "python": platform.python_version(),
-        }
+        payload = release_identity_payload()
+        payload.update(
+            {
+                "service": "api",
+                "python": platform.python_version(),
+            }
+        )
+        return payload
 
     @app.post("/runtime/shutdown", tags=["runtime"], include_in_schema=False)
     async def runtime_shutdown(

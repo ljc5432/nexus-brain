@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from nexus_core.release_identity import SCHEMA_HEAD
 from nexus_core.storage import StorageRuntime
 from sqlalchemy import text
 
@@ -16,7 +17,7 @@ def test_storage_bootstrap_enables_sqlite_safety_pragmas(tmp_path: Path) -> None
         assert status.database_path == str(database_path)
         assert status.journal_mode == "wal"
         assert status.foreign_keys is True
-        assert status.migration_revision == "20260830_0015"
+        assert status.migration_revision == SCHEMA_HEAD
         with storage.engine.connect() as connection:
             tables = {
                 row[0]

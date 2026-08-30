@@ -16,10 +16,10 @@ from nexus_core.knowledge.processor import IngestionProcessor, ProcessorConfig
 from nexus_core.knowledge.vector_index import QdrantVectorIndex
 from nexus_core.logging import configure_logging
 from nexus_core.model_gateway import ModelGatewayRuntime
+from nexus_core.release_identity import PRODUCT_VERSION, release_identity_payload
 from nexus_core.runtime_auth import require_runtime_token, runtime_token_header
 from nexus_core.storage import StorageRuntime
 
-APP_VERSION = "0.6.0"
 ShutdownCallback = Callable[[], None]
 
 
@@ -159,7 +159,7 @@ def create_worker_app(
 
     app = FastAPI(
         title="Nexus-Brain Worker",
-        version=APP_VERSION,
+        version=PRODUCT_VERSION,
         docs_url=None,
         redoc_url=None,
         lifespan=lifespan,
@@ -187,11 +187,14 @@ def create_worker_app(
 
     @app.get("/version", tags=["runtime"])
     async def version() -> dict[str, str]:
-        return {
-            "service": "worker",
-            "version": APP_VERSION,
-            "python": platform.python_version(),
-        }
+        payload = release_identity_payload()
+        payload.update(
+            {
+                "service": "worker",
+                "python": platform.python_version(),
+            }
+        )
+        return payload
 
     @app.post("/runtime/shutdown", tags=["runtime"], include_in_schema=False)
     async def runtime_shutdown(

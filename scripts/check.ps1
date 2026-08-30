@@ -17,6 +17,7 @@ function Invoke-Step {
 
 Invoke-Step "Python environment" { & $Python -c "import sys; assert '.venv' in sys.executable; print(sys.executable)" }
 Invoke-Step "pip dependency check" { & $Python -m pip check }
+Invoke-Step "S11 release identity" { & $Python scripts/sync_release_identity.py --check }
 Invoke-Step "Ruff lint" { & $Python -m ruff check . }
 Invoke-Step "Ruff format" { & $Python -m ruff format --check . }
 Invoke-Step "mypy" { & $Python -m mypy }
