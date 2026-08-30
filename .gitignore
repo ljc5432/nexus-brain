@@ -42,7 +42,7 @@ vendor/qdrant/*/static/
 *.wal
 *.shm
 data/
-runtime/
+/runtime/
 qdrant_storage/
 .nexus-brain/
 logs/

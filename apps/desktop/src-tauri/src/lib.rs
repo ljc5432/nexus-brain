@@ -25,8 +25,7 @@ pub fn run() {
 
     let app = builder
         .setup(|app| {
-            let supervisor = RuntimeSupervisor::new(app.handle())
-                .map_err(std::io::Error::other)?;
+            let supervisor = RuntimeSupervisor::new(app.handle()).map_err(std::io::Error::other)?;
             app.manage(supervisor);
 
             let handle = app.handle().clone();
