@@ -31,6 +31,12 @@ foreach ($Name in @("NEXUS_PROFILE", "NEXUS_API_HOST", "NEXUS_API_PORT", "NEXUS_
 }
 
 try {
+    Write-Host "==> Packaged Windows credential-store smoke" -ForegroundColor Cyan
+    & $RuntimeExe "credential-smoke"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Packaged Windows credential store smoke failed with exit code $LASTEXITCODE"
+    }
+
     [Environment]::SetEnvironmentVariable("NEXUS_PROFILE", "prod", "Process")
     [Environment]::SetEnvironmentVariable("NEXUS_DATA_DIR", $TempRoot, "Process")
     [Environment]::SetEnvironmentVariable("NEXUS_RUNTIME_TOKEN", $Token, "Process")

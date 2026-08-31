@@ -134,6 +134,14 @@ impl RuntimeLayout {
         }
     }
 
+    pub fn data_dir(&self, app: &AppHandle) -> Result<PathBuf, String> {
+        let base = app
+            .path()
+            .app_data_dir()
+            .map_err(|error| format!("cannot resolve app data directory: {error}"))?;
+        Ok(isolated_data_dir(base, self.mode))
+    }
+
     pub fn process_environment(&self) -> Vec<(String, String)> {
         let mut values = vec![(
             "NEXUS_PROFILE".into(),
@@ -164,6 +172,17 @@ impl RuntimeLayout {
         }
         values
     }
+}
+
+fn isolated_data_dir(base: PathBuf, mode: RuntimeMode) -> PathBuf {
+    if mode == RuntimeMode::Packaged {
+        return base;
+    }
+
+    let Some(name) = base.file_name().and_then(|value| value.to_str()) else {
+        return base.join("dev");
+    };
+    base.with_file_name(format!("{name}-dev"))
 }
 
 fn project_root() -> Result<PathBuf, String> {
@@ -208,5 +227,18 @@ mod tests {
         assert!(!environment.iter().any(|(key, _)| key == "PYTHONPATH"));
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn development_and_packaged_data_directories_are_isolated() {
+        let base = std::env::temp_dir().join("com.nexusbrain.desktop");
+        assert_eq!(
+            super::isolated_data_dir(base.clone(), RuntimeMode::Development),
+            base.with_file_name("com.nexusbrain.desktop-dev")
+        );
+        assert_eq!(
+            super::isolated_data_dir(base.clone(), RuntimeMode::Packaged),
+            base
+        );
     }
 }

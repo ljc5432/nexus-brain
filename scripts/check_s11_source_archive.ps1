@@ -26,7 +26,15 @@ $Required = @(
     "packages/core/src/nexus_core/storage/migrations/versions/20260830_0015_feedback_evaluation_loop.py",
     "scripts/bootstrap-runtime.ps1",
     "scripts/build_s11_python_runtime.ps1",
-    "scripts/verify_s11_python_runtime.ps1"
+    "scripts/verify_s11_python_runtime.ps1",
+    "scripts/stage_s11_product_runtime.ps1",
+    "scripts/build_s11_product_rc.ps1",
+    "scripts/verify_s11_staged_runtime.ps1",
+    "scripts/verify_s11_upgrade_snapshot.py",
+    "scripts/check_s11_artifact_security.ps1",
+    "scripts/check_s11_clean_machine.ps1",
+    "scripts/write_s11_release_evidence.py",
+    "scripts/check_s11_product_closure.ps1"
 )
 
 try {

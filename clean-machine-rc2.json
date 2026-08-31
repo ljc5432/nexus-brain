@@ -1,0 +1,20 @@
+﻿{
+    "status":  "PASS",
+    "kind":  "clean-machine",
+    "installer_sha256":  "8a3d06103a4a94c7f77a8206b926711970fb89123c0c1e65d91238e512840e1f",
+    "product_version":  "1.0.0-rc.2",
+    "git_commit":  "4f6755053f5b25abdb91c8d43d76d202f2d82f8d",
+    "build_time_utc":  "2026-08-31T06:07:52Z",
+    "app_exe":  "D:\\code\\leetcode\\S11\\Nexus Brain\\nexus-brain.exe",
+    "data_dir":  "C:\\Users\\Eric\\AppData\\Roaming\\com.nexusbrain.desktop",
+    "fresh_data_dir":  true,
+    "fresh_database_created":  true,
+    "credential_store_ready":  true,
+    "api_ready":  true,
+    "worker_ready":  true,
+    "qdrant_ready":  true,
+    "packaged_python_processes":  2,
+    "packaged_qdrant_processes":  1,
+    "child_cleanup":  true,
+    "observed_at_utc":  "2026-08-31T06:43:20.8746639Z"
+}

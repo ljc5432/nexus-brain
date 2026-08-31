@@ -41,11 +41,27 @@ hiddenimports = []
 # Docling and its companion modules use dynamic imports and package resources. Collect them
 # explicitly so PDF/document support survives the frozen runtime instead of only passing a
 # lightweight API startup smoke.
-for package in ("docling", "docling_core", "docling_parse", "docling_ibm_models"):
+for package in (
+    "docling",
+    "docling_core",
+    "docling_parse",
+    "docling_ibm_models",
+    "keyring",
+    "win32ctypes",
+):
     package_datas, package_binaries, package_hiddenimports = collect_optional(package)
     datas += package_datas
     binaries += package_binaries
     hiddenimports += package_hiddenimports
+
+# keyring discovers operating-system backends through entry points/dynamic imports.
+# Keep the Windows backend explicit so a frozen build cannot silently lose
+# Windows Credential Manager support.
+hiddenimports += [
+    "keyring.backends.Windows",
+    "win32ctypes.pywin32.pywintypes",
+    "win32ctypes.pywin32.win32cred",
+]
 
 analysis = Analysis(
     [str(ROOT / "packaging" / "sidecars" / "runtime_entry.py")],

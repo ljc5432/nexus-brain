@@ -19,6 +19,7 @@ Invoke-Step "Python environment" { & $Python -c "import sys; assert '.venv' in s
 Invoke-Step "pip dependency check" { & $Python -m pip check }
 Invoke-Step "S11 release identity" { & $Python scripts/sync_release_identity.py --check }
 Invoke-Step "S11 release dependency lock" { & $Python scripts/check_s11_release_dependencies.py }
+Invoke-Step "S11 product packaging contract" { & $Python scripts/check_s11_product_packaging.py }
 Invoke-Step "Ruff lint" { & $Python -m ruff check . }
 Invoke-Step "Ruff format" { & $Python -m ruff format --check . }
 Invoke-Step "mypy" { & $Python -m mypy }

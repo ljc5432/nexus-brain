@@ -7,7 +7,7 @@ use futures_util::StreamExt;
 use reqwest::{Client, Method};
 use serde_json::{json, Value};
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
@@ -45,15 +45,12 @@ pub struct RuntimeSupervisor {
 
 impl RuntimeSupervisor {
     pub fn new(app: &AppHandle) -> Result<Self, String> {
-        let data_dir = app
-            .path()
-            .app_data_dir()
-            .map_err(|error| format!("cannot resolve app data directory: {error}"))?;
+        let layout = RuntimeLayout::resolve(app)?;
+        let data_dir = layout.data_dir(app)?;
         std::fs::create_dir_all(&data_dir)
             .map_err(|error| format!("cannot create app data directory: {error}"))?;
 
         let first_run_completed = first_run_marker(&data_dir).exists();
-        let layout = RuntimeLayout::resolve(app)?;
         Ok(Self {
             inner: AsyncMutex::new(RuntimeInner {
                 api: ServiceSnapshot::stopped("api"),

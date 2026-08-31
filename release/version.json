@@ -1,6 +1,6 @@
 {
   "product_name": "Nexus Brain",
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0-rc.2",
   "channel": "rc",
   "schema_head": "20260830_0015",
   "qdrant_version": "1.19.0",

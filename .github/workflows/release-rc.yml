@@ -1,0 +1,47 @@
+name: S11 Windows RC Build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  windows-rc:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Enable Corepack
+        shell: pwsh
+        run: corepack enable
+      - name: Install Python dev dependencies
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          .\.venv\Scripts\python.exe -m pip install -r requirements\dev.txt
+          .\.venv\Scripts\python.exe -m pip check
+      - name: Install Node dependencies
+        shell: pwsh
+        run: corepack pnpm install --frozen-lockfile
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Bootstrap Qdrant
+        shell: pwsh
+        run: .\scripts\bootstrap-runtime.ps1
+      - name: Repository gate
+        shell: pwsh
+        run: .\scripts\check.ps1
+      - name: Build S11 Windows RC
+        shell: pwsh
+        run: .\scripts\build_s11_product_rc.ps1
+      - name: Write preliminary release evidence
+        shell: pwsh
+        run: .\.venv\Scripts\python.exe scripts\write_s11_release_evidence.py --root .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexus-brain-${{ github.sha }}-windows-rc
+          path: build/s11/artifacts/
+          if-no-files-found: error
