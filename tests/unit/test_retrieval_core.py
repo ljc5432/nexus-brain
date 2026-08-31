@@ -358,6 +358,8 @@ def _rerank_candidate(
     dense_rank: int | None,
     lexical_rank: int | None,
     fusion_score: float,
+    dense_score: float | None = None,
+    lexical_score: float | None = None,
 ) -> RetrievedChunk:
     return RetrievedChunk(
         chunk_id=chunk_id,
@@ -366,6 +368,8 @@ def _rerank_candidate(
         chunk_index=0,
         text=text,
         char_count=len(text),
+        dense_score=dense_score,
+        lexical_score=lexical_score,
         dense_rank=dense_rank,
         lexical_rank=lexical_rank,
         fusion_score=fusion_score,
@@ -396,8 +400,8 @@ def test_deterministic_hybrid_reranker_recovers_exact_identifier_candidate() -> 
     reranked = asyncio.run(reranker.rerank("CTRE-VCRH 中 G2N 针对哪一种目标场景\uff1f", candidates))
 
     assert reranked[0].chunk_id == "relevant"
-    assert reranked[0].rerank_score > reranked[1].rerank_score
-    assert reranker.reranker_id == "deterministic-hybrid-v1"
+    assert reranked[0].rerank_score == reranked[1].rerank_score == 0.0
+    assert reranker.reranker_id == "candidate-best-channel-v1"
 
 
 def test_deterministic_hybrid_reranker_does_not_flatten_dense_rank_one() -> None:
@@ -451,6 +455,110 @@ def test_deterministic_hybrid_reranker_is_stable_for_equal_evidence() -> None:
     reranked = asyncio.run(reranker.rerank("same evidence", candidates))
 
     assert [item.chunk_id for item in reranked] == ["first", "second"]
+
+
+def test_candidate_best_channel_can_promote_strong_lexical_evidence() -> None:
+    reranker = DeterministicHybridReranker()
+    candidates = [
+        _rerank_candidate(
+            "dense-blocker",
+            text="generic semantic match",
+            dense_rank=1,
+            lexical_rank=2,
+            dense_score=0.95,
+            lexical_score=2.0,
+            fusion_score=0.032,
+        ),
+        _rerank_candidate(
+            "lexical-relevant",
+            text="exact lexical evidence",
+            dense_rank=2,
+            lexical_rank=1,
+            dense_score=0.70,
+            lexical_score=12.0,
+            fusion_score=0.031,
+        ),
+        _rerank_candidate(
+            "noise",
+            text="noise",
+            dense_rank=3,
+            lexical_rank=3,
+            dense_score=0.60,
+            lexical_score=1.0,
+            fusion_score=0.030,
+        ),
+    ]
+
+    reranked = asyncio.run(reranker.rerank("unseen query", candidates))
+
+    assert reranked[0].chunk_id == "lexical-relevant"
+    assert reranked[0].rerank_score == 1.0
+
+
+def test_candidate_best_channel_uses_v1_only_for_exact_primary_ties() -> None:
+    reranker = DeterministicHybridReranker()
+    candidates = [
+        _rerank_candidate(
+            "v1-second",
+            text="weak direct evidence",
+            dense_rank=2,
+            lexical_rank=1,
+            dense_score=1.0,
+            lexical_score=10.0,
+            fusion_score=0.032,
+        ),
+        _rerank_candidate(
+            "v1-first",
+            text="strong direct evidence for TOKEN-42",
+            dense_rank=1,
+            lexical_rank=2,
+            dense_score=10.0,
+            lexical_score=1.0,
+            fusion_score=0.031,
+        ),
+        _rerank_candidate(
+            "noise",
+            text="noise",
+            dense_rank=3,
+            lexical_rank=3,
+            dense_score=0.0,
+            lexical_score=0.0,
+            fusion_score=0.030,
+        ),
+    ]
+
+    reranked = asyncio.run(reranker.rerank("TOKEN-42", candidates))
+
+    assert reranked[0].rerank_score == reranked[1].rerank_score == 1.0
+    assert [item.chunk_id for item in reranked[:2]] == ["v1-first", "v1-second"]
+
+
+def test_candidate_best_channel_preserves_lexical_only_degradation() -> None:
+    reranker = DeterministicHybridReranker()
+    candidates = [
+        _rerank_candidate(
+            "low",
+            text="low",
+            dense_rank=None,
+            lexical_rank=2,
+            dense_score=None,
+            lexical_score=1.0,
+            fusion_score=0.02,
+        ),
+        _rerank_candidate(
+            "high",
+            text="high",
+            dense_rank=None,
+            lexical_rank=1,
+            dense_score=None,
+            lexical_score=9.0,
+            fusion_score=0.03,
+        ),
+    ]
+
+    reranked = asyncio.run(reranker.rerank("lexical only", candidates))
+
+    assert [item.chunk_id for item in reranked] == ["high", "low"]
 
 
 def test_retrieval_top_k_is_a_stable_prefix_of_the_same_ranked_pool(tmp_path: Path) -> None:

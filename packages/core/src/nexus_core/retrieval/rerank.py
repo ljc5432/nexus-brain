@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import re
+import statistics
 from collections import Counter
 from typing import Protocol
 
@@ -37,23 +38,21 @@ class IdentityReranker:
 
 
 class DeterministicHybridReranker:
-    """Query-aware deterministic reranker for the fused dense/lexical candidate pool.
+    """Candidate-level raw-evidence reranker with deterministic V1 tie stability.
 
-    The S5A baseline used pure RRF with ``k=60``. That is intentionally conservative, but it
-    heavily flattens rank differences: a dense rank-1 candidate can be buried by mediocre items
-    merely because they occur in both channels. This reranker keeps RRF as a prior and adds only
-    deterministic signals already available inside the retrieval boundary:
+    EXP4.0/4.1 showed that a relevant candidate can be strongly supported by either dense or
+    lexical retrieval while the other channel is weak. Averaging or applying one query-global
+    channel weight suppresses that evidence. The production scorer therefore:
 
-    - dense and lexical rank quality;
-    - candidate-local query-term evidence with IDF weighting;
-    - a stronger exact-identifier signal for terms such as G2N, DDPM, AUC/AP/F1, model names,
-      table labels, and numeric identifiers.
+    - robust-normalizes raw dense and lexical scores independently inside the candidate pool;
+    - uses the stronger normalized channel as the candidate's primary evidence;
+    - treats a missing channel as zero evidence rather than neutral evidence;
+    - uses the former deterministic-hybrid-v1 ordering only when primary evidence is exactly tied.
 
-    No model call, external knowledge, workspace mutation, or benchmark-specific identifier is
-    used. The scorer is therefore reproducible and safe for offline evaluation/release gating.
+    There are no learned weights, query categories, benchmark identifiers, or model calls.
     """
 
-    reranker_id = "deterministic-hybrid-v1"
+    reranker_id = "candidate-best-channel-v1"
 
     async def rerank(
         self,
@@ -66,68 +65,130 @@ class DeterministicHybridReranker:
                 for rank, candidate in enumerate(candidates, start=1)
             ]
 
-        query_terms = _query_terms(query)
-        identifier_terms = _query_identifiers(query)
-        haystacks = [_candidate_text(candidate) for candidate in candidates]
-        document_frequency = _document_frequency(query_terms, haystacks)
-        total_query_weight = sum(
-            _term_weight(term, document_frequency, len(candidates)) for term in query_terms
-        )
-        total_identifier_weight = sum(
-            _term_weight(term, document_frequency, len(candidates)) for term in identifier_terms
-        )
-
-        dense_available = any(item.dense_rank is not None for item in candidates)
-        scored: list[tuple[float, int, RetrievedChunk]] = []
-        for original_rank, (candidate, haystack) in enumerate(
-            zip(candidates, haystacks, strict=True),
-            start=1,
-        ):
-            dense_signal = _rank_signal(candidate.dense_rank)
-            lexical_signal = _rank_signal(candidate.lexical_rank)
-            prior_signal = _rank_signal(original_rank)
-            evidence_signal = _coverage_score(
-                query_terms,
-                haystack,
-                document_frequency,
-                len(candidates),
-                total_query_weight,
+        v1_scores = _legacy_v1_scores(query, candidates)
+        v1_rank = {
+            original_rank: rank
+            for rank, (_, original_rank, _) in enumerate(
+                sorted(
+                    v1_scores,
+                    key=lambda item: (-item[0], item[1], item[2].chunk_id),
+                ),
+                start=1,
             )
-            identifier_signal = _coverage_score(
-                identifier_terms,
-                haystack,
-                document_frequency,
-                len(candidates),
-                total_identifier_weight,
+        }
+
+        dense_evidence = _robust_normalize(
+            {
+                original_rank: candidate.dense_score
+                for original_rank, candidate in enumerate(candidates, start=1)
+                if candidate.dense_score is not None
+            }
+        )
+        lexical_evidence = _robust_normalize(
+            {
+                original_rank: candidate.lexical_score
+                for original_rank, candidate in enumerate(candidates, start=1)
+                if candidate.lexical_score is not None
+            }
+        )
+
+        scored: list[tuple[float, int, int, RetrievedChunk]] = []
+        for original_rank, candidate in enumerate(candidates, start=1):
+            score = max(
+                dense_evidence.get(original_rank, 0.0),
+                lexical_evidence.get(original_rank, 0.0),
             )
+            scored.append((score, v1_rank[original_rank], original_rank, candidate))
 
-            # Dense relevance is the strongest semantic signal. Lexical rank and exact-term
-            # evidence recover identifier/table queries. The original fused order remains a
-            # conservative prior so already-good rank-1 cases are difficult to dislodge without
-            # stronger direct evidence.
-            if dense_available:
-                score = (
-                    0.50 * dense_signal
-                    + 0.10 * lexical_signal
-                    + 0.15 * prior_signal
-                    + 0.17 * evidence_signal
-                    + 0.08 * identifier_signal
-                )
-            else:
-                # Preserve useful lexical-only degradation when Qdrant is unavailable.
-                score = (
-                    0.40 * lexical_signal
-                    + 0.25 * prior_signal
-                    + 0.25 * evidence_signal
-                    + 0.10 * identifier_signal
-                )
-            scored.append((score, original_rank, candidate))
-
-        scored.sort(key=lambda item: (-item[0], item[1], item[2].chunk_id))
+        scored.sort(key=lambda item: (-item[0], item[1], item[2], item[3].chunk_id))
         return [
             candidate.model_copy(update={"rerank_score": score, "final_rank": rank})
-            for rank, (score, _, candidate) in enumerate(scored, start=1)
+            for rank, (score, _, _, candidate) in enumerate(scored, start=1)
         ]
+
+
+def _legacy_v1_scores(
+    query: str,
+    candidates: list[RetrievedChunk],
+) -> list[tuple[float, int, RetrievedChunk]]:
+    """Reconstruct the frozen deterministic-hybrid-v1 order for exact-score tie stability."""
+    query_terms = _query_terms(query)
+    identifier_terms = _query_identifiers(query)
+    haystacks = [_candidate_text(candidate) for candidate in candidates]
+    document_frequency = _document_frequency(query_terms, haystacks)
+    total_query_weight = sum(
+        _term_weight(term, document_frequency, len(candidates)) for term in query_terms
+    )
+    total_identifier_weight = sum(
+        _term_weight(term, document_frequency, len(candidates)) for term in identifier_terms
+    )
+    dense_available = any(item.dense_rank is not None for item in candidates)
+
+    scored: list[tuple[float, int, RetrievedChunk]] = []
+    for original_rank, (candidate, haystack) in enumerate(
+        zip(candidates, haystacks, strict=True),
+        start=1,
+    ):
+        dense_signal = _rank_signal(candidate.dense_rank)
+        lexical_signal = _rank_signal(candidate.lexical_rank)
+        prior_signal = _rank_signal(original_rank)
+        evidence_signal = _coverage_score(
+            query_terms,
+            haystack,
+            document_frequency,
+            len(candidates),
+            total_query_weight,
+        )
+        identifier_signal = _coverage_score(
+            identifier_terms,
+            haystack,
+            document_frequency,
+            len(candidates),
+            total_identifier_weight,
+        )
+        if dense_available:
+            score = (
+                0.50 * dense_signal
+                + 0.10 * lexical_signal
+                + 0.15 * prior_signal
+                + 0.17 * evidence_signal
+                + 0.08 * identifier_signal
+            )
+        else:
+            score = (
+                0.40 * lexical_signal
+                + 0.25 * prior_signal
+                + 0.25 * evidence_signal
+                + 0.10 * identifier_signal
+            )
+        scored.append((score, original_rank, candidate))
+    return scored
+
+
+def _robust_normalize(scores: dict[int, float]) -> dict[int, float]:
+    """Parameter-free robust normalization used by the frozen EXP4.1 replay."""
+    if not scores:
+        return {}
+
+    epsilon = 1e-12
+    values = list(scores.values())
+    median = statistics.median(values)
+    mad = statistics.median(abs(value - median) for value in values)
+    if mad <= epsilon:
+        minimum = min(values)
+        maximum = max(values)
+        span = maximum - minimum
+        if span <= epsilon:
+            return {key: 1.0 for key in scores}
+        return {key: (value - minimum) / span for key, value in scores.items()}
+
+    scale = 1.4826 * mad
+    normalized: dict[int, float] = {}
+    for key, value in scores.items():
+        z_score = (value - median) / scale
+        clipped = max(-3.0, min(3.0, z_score))
+        normalized[key] = (clipped + 3.0) / 6.0
+    return normalized
 
 
 def _candidate_text(candidate: RetrievedChunk) -> str:

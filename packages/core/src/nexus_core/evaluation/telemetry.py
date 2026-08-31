@@ -60,7 +60,7 @@ class StructuredOutputTelemetryEvaluator:
 
         metrics = (
             MetricObservation(
-                key="structured_output_first_attempt_success_rate",
+                key="structured_output_first_attempt_success_rate",  # pragma: allowlist secret
                 value=_rate(first_attempt_success, total),
             ),
             MetricObservation(
