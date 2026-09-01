@@ -10,7 +10,7 @@ import os
 from dataclasses import dataclass
 
 PRODUCT_NAME = "Nexus Brain"
-PRODUCT_VERSION = "1.0.0-rc.2"
+PRODUCT_VERSION = "1.0.0-rc.4"
 RELEASE_CHANNEL = "rc"
 SCHEMA_HEAD = "20260830_0015"
 QDRANT_VERSION = "1.19.0"

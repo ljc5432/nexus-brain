@@ -1,10 +1,10 @@
 {
-  "product_name": "Nexus Brain",
-  "version": "1.0.0-rc.2",
-  "channel": "rc",
-  "schema_head": "20260830_0015",
-  "qdrant_version": "1.19.0",
-  "retrieval_contract": "retrieval-eval-v2",
-  "g10_dataset_id": "g10-release-candidate",
-  "g10_dataset_version": "1.0.1"
+    "product_name":  "Nexus Brain",
+    "version":  "1.0.0-rc.4",
+    "channel":  "rc",
+    "schema_head":  "20260830_0015",
+    "qdrant_version":  "1.19.0",
+    "retrieval_contract":  "retrieval-eval-v2",
+    "g10_dataset_id":  "g10-release-candidate",
+    "g10_dataset_version":  "1.0.1"
 }

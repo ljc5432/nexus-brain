@@ -1,6 +1,6 @@
 [package]
 name = "nexus-brain"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.4"
 description = "Nexus-Brain 2.0 desktop shell"
 authors = ["Nexus-Brain"]
 edition = "2021"
