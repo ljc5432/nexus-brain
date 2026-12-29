@@ -1,0 +1,4 @@
+# Ruff requires LF on every platform, including Windows CI checkouts.
+*.py text eol=lf
+*.pyi text eol=lf
+.gitattributes text eol=lf

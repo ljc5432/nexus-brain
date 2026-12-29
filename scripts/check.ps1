@@ -28,6 +28,8 @@ Invoke-Step "repository hygiene" { & $Python scripts/repo_hygiene.py }
 Invoke-Step "secret scan" { & $Python scripts/check_secrets.py }
 Invoke-Step "web typecheck" { corepack pnpm --dir apps/web run typecheck }
 Invoke-Step "web build" { corepack pnpm --dir apps/web run build }
+# Tauri validates its resource path even for development checks. Packaging fills it later.
+New-Item -ItemType Directory -Force (Join-Path $Root "build/s11/runtime") | Out-Null
 Invoke-Step "desktop cargo check" { corepack pnpm --dir apps/desktop run check }
 Invoke-Step "desktop cargo tests" { corepack pnpm --dir apps/desktop run test }
 Invoke-Step "Qdrant version" { & $Qdrant --version }

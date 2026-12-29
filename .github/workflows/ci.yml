@@ -64,5 +64,9 @@ jobs:
         run: |
           rustup update stable
           rustup default stable-x86_64-pc-windows-msvc
+      - name: Prepare resource directory for source checks
+        shell: pwsh
+        # Tauri reads this path during cargo check; release packaging stages real sidecars.
+        run: New-Item -ItemType Directory -Force build/s11/runtime | Out-Null
       - run: corepack pnpm --dir apps/desktop run check
       - run: corepack pnpm --dir apps/desktop run test
