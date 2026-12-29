@@ -3,6 +3,9 @@ name: S11 Windows RC Build
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   windows-rc:
     runs-on: windows-latest

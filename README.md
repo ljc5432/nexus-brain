@@ -63,7 +63,7 @@ Python packages are always installed into the project `.venv`, never system Pyth
 After extracting the S3 incremental patch over the clean G2 checkpoint:
 
 ```powershell
-cd D:\code\leetcode\nexus-brain
+cd nexus-brain
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements\dev.txt
 python -m pip check
@@ -146,3 +146,7 @@ bridge injects it; Vue never receives it. API-only developer mode can run withou
 - S3: secure provider/model gateway + streaming — current phase.
 - S4: ingestion + durable jobs + Qdrant indexing.
 - S5: QueryGraph / Hybrid RAG.
+
+## GitHub 托管与部署
+
+请见 [GitHub 托管与部署说明](docs/GITHUB_DEPLOYMENT.md)。

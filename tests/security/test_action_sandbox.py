@@ -16,7 +16,7 @@ def test_workspace_sandbox_rejects_traversal_absolute_unc_drive_and_ads(tmp_path
         "../outside.txt",
         "nested/../../outside.txt",
         "/etc/passwd",
-        r"C:\Users\user\.env",
+        r"C:\private\outside.txt",
         r"\\server\share\file.txt",
         "safe.txt:secret",
         "CON.txt",

@@ -93,3 +93,32 @@ make_nexus_handoff_bundle.ps1
 scripts/apply_s8_batch2_desktop_runtime_hotfix.ps1
 tests/evals/g5a_benchmark_result_test_B.json
 tests/fixtures/retrieval/golden_queries_test_B*
+
+# Private local configuration, credentials and machine artifacts
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+.netrc
+.npmrc
+.pypirc
+.trae/
+.codex/
+*.tsbuildinfo
+*.db-journal
+*.sqlite-journal
+*.sqlite3-journal
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+
+# Machine-specific release evidence and local handoff documents
+/clean-machine-*.json
+*.7z
+*.tar
+*.gz
