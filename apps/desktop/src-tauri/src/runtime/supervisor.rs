@@ -304,19 +304,7 @@ impl RuntimeSupervisor {
             .send()
             .await
             .map_err(|error| format!("local API request failed: {error}"))?;
-        let status = response.status().as_u16();
-        let text = response
-            .text()
-            .await
-            .map_err(|error| format!("cannot read local API response: {error}"))?;
-        let body = if text.trim().is_empty() {
-            Value::Null
-        } else {
-            serde_json::from_str(&text)
-                .map_err(|error| format!("local API returned invalid JSON: {error}"))?
-        };
-
-        Ok(LocalApiResponse { status, body })
+        read_api_response(response).await
     }
 
     pub async fn api_upload(
@@ -348,25 +336,14 @@ impl RuntimeSupervisor {
             .send()
             .await
             .map_err(|error| format!("local API upload failed: {error}"))?;
-        let status = response.status().as_u16();
-        let text = response
-            .text()
-            .await
-            .map_err(|error| format!("cannot read local upload response: {error}"))?;
-        let body = if text.trim().is_empty() {
-            Value::Null
-        } else {
-            serde_json::from_str(&text)
-                .map_err(|error| format!("local upload returned invalid JSON: {error}"))?
-        };
-        Ok(LocalApiResponse { status, body })
+        read_api_response(response).await
     }
 
     pub async fn api_stream(
         &self,
         request: LocalApiRequest,
         on_event: Channel<Value>,
-    ) -> Result<(), String> {
+    ) -> Result<Option<LocalApiResponse>, String> {
         self.validate_product_request(&request)?;
         if !request.method.eq_ignore_ascii_case("POST") {
             return Err("streaming local API only supports POST".into());
@@ -386,10 +363,7 @@ impl RuntimeSupervisor {
             .await
             .map_err(|error| format!("local API stream failed: {error}"))?;
         if !response.status().is_success() {
-            return Err(format!(
-                "local API stream returned HTTP {}",
-                response.status().as_u16()
-            ));
+            return read_api_response(response).await.map(Some);
         }
 
         // FastAPI emits one normalized JSON object per line. Buffer raw bytes until a newline so
@@ -421,7 +395,7 @@ impl RuntimeSupervisor {
                 .send(event)
                 .map_err(|error| format!("cannot send stream event to webview: {error}"))?;
         }
-        Ok(())
+        Ok(None)
     }
 
     fn validate_product_request(&self, request: &LocalApiRequest) -> Result<(), String> {
@@ -573,6 +547,30 @@ impl RuntimeSupervisor {
     }
 }
 
+async fn read_api_response(response: reqwest::Response) -> Result<LocalApiResponse, String> {
+    let status = response.status().as_u16();
+    let retry_after_seconds = response
+        .headers()
+        .get("retry-after")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok());
+    let text = response
+        .text()
+        .await
+        .map_err(|error| format!("cannot read local API response: {error}"))?;
+    let body = if text.trim().is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_str(&text)
+            .map_err(|error| format!("local API returned invalid JSON: {error}"))?
+    };
+    Ok(LocalApiResponse {
+        status,
+        body,
+        retry_after_seconds,
+    })
+}
+
 async fn stop_process(process: Option<ManagedProcess>, graceful_timeout: Duration) {
     let Some(mut managed) = process else {
         return;
@@ -595,7 +593,43 @@ mod tests {
 
     use tokio::process::Command;
 
-    use super::{stop_process, ManagedProcess};
+    use super::{read_api_response, stop_process, ManagedProcess};
+
+    #[tokio::test]
+    async fn bridge_preserves_busy_status_code_message_and_retry_delay() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut buffer = [0u8; 2048];
+            socket.read(&mut buffer).unwrap();
+            let body = r#"{"error":{"code":"CONVERSATION_BUSY","message":"Wait for the current answer."}}"#;
+            write!(socket, "HTTP/1.1 409 Conflict\r\nContent-Length: {}\r\nContent-Type: application/json\r\nRetry-After: 1\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
+        });
+        let response = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(format!(
+                "http://{address}/api/v1/conversations/synthetic/messages/stream"
+            ))
+            .send()
+            .await
+            .unwrap();
+        let forwarded = read_api_response(response).await.unwrap();
+        server.join().unwrap();
+        assert_eq!(forwarded.status, 409);
+        assert_eq!(forwarded.retry_after_seconds, Some(1));
+        assert_eq!(forwarded.body["error"]["code"], "CONVERSATION_BUSY");
+        assert_eq!(
+            forwarded.body["error"]["message"],
+            "Wait for the current answer."
+        );
+    }
 
     #[tokio::test]
     async fn stop_process_force_kills_a_child_after_the_grace_period() {

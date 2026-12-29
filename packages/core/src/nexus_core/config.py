@@ -48,6 +48,13 @@ class Settings(BaseSettings):
     chunk_size_chars: int = Field(default=1800, ge=200, le=20_000)
     chunk_overlap_chars: int = Field(default=200, ge=0, le=5_000)
     embedding_batch_size: int = Field(default=32, ge=1, le=256)
+    model_max_concurrency: int = Field(default=4, ge=1, le=16)
+    model_max_waiters: int = Field(default=16, ge=0, le=128)
+    model_queue_timeout_seconds: float = Field(default=2.0, ge=0.05, le=30.0)
+    ingestion_concurrency: int = Field(default=2, ge=1, le=4)
+    ingestion_max_backlog: int = Field(default=64, ge=1, le=1024)
+    upload_concurrency: int = Field(default=2, ge=1, le=4)
+    assistant_concurrency: int = Field(default=8, ge=1, le=32)
 
     @field_validator("qdrant_url")
     @classmethod

@@ -48,7 +48,7 @@ pub async fn local_api_stream(
     supervisor: State<'_, RuntimeSupervisor>,
     request: LocalApiRequest,
     on_event: Channel<Value>,
-) -> Result<(), String> {
+) -> Result<Option<LocalApiResponse>, String> {
     // A Channel carries normalized NDJSON model events incrementally to Vue. Keeping provider SSE
     // behind FastAPI means the desktop bridge never needs vendor-specific stream parsing.
     supervisor.api_stream(request, on_event).await

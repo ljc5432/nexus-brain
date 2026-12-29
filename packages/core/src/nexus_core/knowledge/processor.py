@@ -1,15 +1,18 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 from time import perf_counter
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from sqlalchemy.orm import Session
 
+from nexus_core.concurrency import run_sync_joined
 from nexus_core.errors import ApiError
 from nexus_core.knowledge.document_ir import DocumentIR
 from nexus_core.knowledge.errors import IngestionError
@@ -74,6 +77,7 @@ class IngestionProcessor:
         self.model_runtime = model_runtime
         self.vector_index = vector_index
         self.config = config
+        self._preparation_lock = asyncio.Lock()
 
     def recover_interrupted_jobs(self) -> int:
         """Move jobs left RUNNING by a terminated worker back to the durable queue."""
@@ -205,7 +209,7 @@ class IngestionProcessor:
             reset_run_id(run_token)
         return True
 
-    async def _process_ingest(self, job_id: str) -> None:
+    def _prepare_ingest(self, job_id: str) -> tuple[str, str, str, str, list[DocumentChunkModel]]:
         self._set_stage(job_id, "parsing", 10)
         with self.storage.session() as session:
             job = self._require_job(session, job_id)
@@ -309,6 +313,14 @@ class IngestionProcessor:
             chunk_plan=chunk_plan,
         )
 
+        return workspace_id, document_id, model_id, collection, chunk_models
+
+    async def _process_ingest(self, job_id: str) -> None:
+        # Parser runtimes may not be thread safe. Serialize preparation, overlap model
+        # and index I/O across bounded consumers, and keep health/research responsive.
+        async with self._preparation_lock:
+            prepared = await run_sync_joined(partial(self._prepare_ingest, job_id))
+        workspace_id, document_id, model_id, collection, chunk_models = prepared
         self._set_stage(job_id, "embedding", 40)
         embedding_started = perf_counter()
         vectors: list[list[float]] = []

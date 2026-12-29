@@ -6,6 +6,8 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from nexus_core.observability import record_event
 from nexus_core.request_context import get_request_id, get_run_id
@@ -62,6 +64,9 @@ def _response(
 
     headers = {"X-Request-ID": request_id} if request_id is not None else None
 
+    if details and isinstance(details.get("retry_after_seconds"), int):
+        headers = {**(headers or {}), "Retry-After": str(details["retry_after_seconds"])}
+
     return JSONResponse(
         status_code=status_code,
         content=body.model_dump(mode="json"),
@@ -70,6 +75,25 @@ def _response(
 
 
 def install_exception_handlers(app: FastAPI) -> None:
+    @app.exception_handler(PoolTimeoutError)
+    @app.exception_handler(OperationalError)
+    async def database_error_handler(request: Request, exc: Exception) -> JSONResponse:
+        busy = isinstance(exc, PoolTimeoutError) or (
+            isinstance(exc, OperationalError)
+            and (
+                "database is locked" in str(exc.orig) or "database table is locked" in str(exc.orig)
+            )
+        )
+        return _response(
+            request,
+            status_code=503 if busy else 500,
+            code="DATABASE_BUSY" if busy else "INTERNAL_ERROR",
+            message="The local database is busy. Try again shortly."
+            if busy
+            else "An internal error occurred.",
+            details={"retryable": True, "retry_after_seconds": 1} if busy else None,
+        )
+
     @app.exception_handler(ApiError)
     async def api_error_handler(
         request: Request,

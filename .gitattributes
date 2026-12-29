@@ -2,3 +2,7 @@
 *.py text eol=lf
 *.pyi text eol=lf
 .gitattributes text eol=lf
+
+# Release metadata hashes bytes; keep dependency inputs stable on Windows checkouts.
+requirements/*.txt text eol=lf
+requirements/*.json text eol=lf

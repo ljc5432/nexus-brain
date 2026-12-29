@@ -144,22 +144,23 @@ export const useAssistantStore = defineStore("assistant", () => {
     const text = query.trim();
     if (!text || streaming.value) return;
     if (!workspaceId.value) throw new Error("Select a workspace before sending a message.");
-    if (!activeConversationId.value) await createConversation();
-
-    const conversationId = activeConversationId.value;
-    if (!conversationId) throw new Error("Conversation could not be created.");
-
     streaming.value = true;
-    error.value = null;
-    retrieval.value = null;
-
-    const user = localMessage("user", conversationId, workspaceId.value, text, mode.value);
-    const assistant = localMessage("assistant", conversationId, workspaceId.value, "", mode.value);
-    const userIndex = messages.value.length;
-    const assistantIndex = userIndex + 1;
-    messages.value = [...messages.value, user, assistant];
-
+    let assistant: ReturnType<typeof localMessage> | null = null;
     try {
+      if (!activeConversationId.value) await createConversation();
+
+      const conversationId = activeConversationId.value;
+      if (!conversationId) throw new Error("Conversation could not be created.");
+
+      error.value = null;
+      retrieval.value = null;
+
+      const user = localMessage("user", conversationId, workspaceId.value, text, mode.value);
+      assistant = localMessage("assistant", conversationId, workspaceId.value, "", mode.value);
+      const userIndex = messages.value.length;
+      const assistantIndex = userIndex + 1;
+      messages.value = [...messages.value, user, assistant];
+
       await localApiStream<AssistantStreamEvent>(
         `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages/stream`,
         {
@@ -191,11 +192,13 @@ export const useAssistantStore = defineStore("assistant", () => {
           }
         },
       );
-      streaming.value = false;
       await refreshConversations();
-      await selectConversation(conversationId);
+      const thread = await localApiRequest<ConversationThread>(
+        "GET", `/api/v1/conversations/${encodeURIComponent(conversationId)}`,
+      );
+      if (activeConversationId.value === conversationId) messages.value = thread.messages;
     } catch (reason) {
-      assistant.status = "failed";
+      if (assistant) assistant.status = "failed";
       error.value = reason instanceof Error ? reason.message : String(reason);
     } finally {
       streaming.value = false;

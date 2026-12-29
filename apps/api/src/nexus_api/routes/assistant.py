@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 
 from fastapi import APIRouter, Response, status
 from fastapi.responses import StreamingResponse
@@ -69,7 +70,8 @@ async def stream_message(
     async def events() -> AsyncIterator[str]:
         # Same NDJSON framing as ModelGateway. The Tauri bridge forwards events incrementally
         # without exposing the dynamic API port/runtime token to Vue.
-        async for event in service.stream_message(conversation_id, payload):
-            yield f"{event.model_dump_json()}\n"
+        async with aclosing(service.stream_message(conversation_id, payload)) as model_events:
+            async for event in model_events:
+                yield f"{event.model_dump_json()}\n"
 
     return StreamingResponse(events(), media_type="application/x-ndjson")

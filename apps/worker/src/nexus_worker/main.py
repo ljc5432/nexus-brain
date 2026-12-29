@@ -9,6 +9,7 @@ from uuid import uuid4
 from fastapi import Depends, FastAPI, Request, Response, status
 from nexus_agent_runtime.action_graph import ActionProcessor
 from nexus_agent_runtime.research_graph import ResearchProcessor
+from nexus_core.concurrency import FileSlots
 from nexus_core.config import Settings, get_settings
 from nexus_core.errors import install_exception_handlers
 from nexus_core.http_middleware import RequestContextMiddleware
@@ -42,7 +43,7 @@ def create_worker_app(
     configure_logging(resolved.log_level, service="worker", logs_dir=paths.logs_dir)
 
     @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async def owned_lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.ready = False
         app.state.heartbeat = asyncio.get_running_loop().time()
         app.state.ingestion_enabled = resolved.qdrant_url is not None
@@ -55,7 +56,7 @@ def create_worker_app(
                 await asyncio.sleep(1.0)
 
         heartbeat_task = asyncio.create_task(heartbeat(), name="worker-heartbeat")
-        ingestion_task: asyncio.Task[None] | None = None
+        ingestion_tasks: list[asyncio.Task[None]] = []
         research_task: asyncio.Task[None] | None = None
         action_task: asyncio.Task[None] | None = None
         research_processor: ResearchProcessor | None = None
@@ -67,7 +68,12 @@ def create_worker_app(
         if resolved.qdrant_url is not None:
             storage = StorageRuntime(paths.database_dir / "nexus-brain.db")
             storage.initialize()
-            model_runtime = ModelGatewayRuntime()
+            model_runtime = ModelGatewayRuntime(
+                concurrency_dir=paths.runtime_dir / "concurrency",
+                max_concurrency=resolved.model_max_concurrency,
+                max_waiters=resolved.model_max_waiters,
+                queue_timeout=resolved.model_queue_timeout_seconds,
+            )
             vector_index = QdrantVectorIndex(resolved.qdrant_url)
             if not await vector_index.ready():
                 raise RuntimeError("Qdrant is not ready for the ingestion worker")
@@ -93,7 +99,10 @@ def create_worker_app(
                     if not processed:
                         await asyncio.sleep(resolved.ingestion_poll_interval_seconds)
 
-            ingestion_task = asyncio.create_task(consume_jobs(), name="ingestion-consumer")
+            ingestion_tasks = [
+                asyncio.create_task(consume_jobs(), name=f"ingestion-consumer-{slot}")
+                for slot in range(resolved.ingestion_concurrency)
+            ]
 
             research_processor = ResearchProcessor(
                 storage=storage,
@@ -130,6 +139,11 @@ def create_worker_app(
 
             action_task = asyncio.create_task(consume_actions(), name="action-consumer")
 
+        app.state.consumer_tasks = [
+            *ingestion_tasks,
+            *([research_task] if research_task else []),
+            *([action_task] if action_task else []),
+        ]
         app.state.ready = True
         try:
             yield
@@ -141,9 +155,9 @@ def create_worker_app(
             if research_task is not None:
                 research_task.cancel()
                 await asyncio.gather(research_task, return_exceptions=True)
-            if ingestion_task is not None:
-                ingestion_task.cancel()
-                await asyncio.gather(ingestion_task, return_exceptions=True)
+            for task in ingestion_tasks:
+                task.cancel()
+            await asyncio.gather(*ingestion_tasks, return_exceptions=True)
             if action_processor is not None:
                 await action_processor.close()
             if research_processor is not None:
@@ -156,6 +170,13 @@ def create_worker_app(
                 await model_runtime.close()
             if storage is not None:
                 storage.close()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # Recovery is safe only after exclusive ownership of this data directory.
+        with FileSlots(paths.runtime_dir / "concurrency").hold("worker-process"):
+            async with owned_lifespan(app):
+                yield
 
     app = FastAPI(
         title="Nexus-Brain Worker",
@@ -173,7 +194,9 @@ def create_worker_app(
 
     @app.get("/health/ready", tags=["runtime"])
     async def health_ready(request: Request, response: Response) -> dict[str, str | bool]:
-        ready = bool(getattr(request.app.state, "ready", False))
+        ready = bool(getattr(request.app.state, "ready", False)) and all(
+            not task.done() for task in getattr(request.app.state, "consumer_tasks", [])
+        )
         if not ready:
             response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
         return {

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from time import perf_counter
 from typing import cast
 from uuid import uuid4
@@ -494,7 +495,7 @@ class ModelService:
         )
         return EmbeddingRead(vectors=vectors, usage=usage)
 
-    async def stream(self, payload: GenerationRequest) -> AsyncIterator[StreamEvent]:
+    async def stream(self, payload: GenerationRequest) -> AsyncGenerator[StreamEvent, None]:
         # Once a streaming HTTP response starts, changing its status code is no longer possible.
         # Therefore stream failures are normalized into explicit error events instead of abruptly
         # terminating the transport with provider-specific exceptions.
@@ -503,17 +504,20 @@ class ModelService:
         error_code: str | None = None
         try:
             target = self._target_for_model(payload.model_id, capability="streaming")
-            async for event in self.runtime.gateway.stream(
-                target,
-                input_text=payload.input,
-                max_output_tokens=payload.max_output_tokens,
-                temperature=payload.temperature,
-            ):
-                if event.type == "delta" and event.delta and first_delta_ms is None:
-                    first_delta_ms = _elapsed_ms(started)
-                if event.type == "error":
-                    error_code = event.code or "MODEL_STREAM_FAILED"
-                yield event
+            async with aclosing(
+                self.runtime.gateway.stream(
+                    target,
+                    input_text=payload.input,
+                    max_output_tokens=payload.max_output_tokens,
+                    temperature=payload.temperature,
+                )
+            ) as model_events:
+                async for event in model_events:
+                    if event.type == "delta" and event.delta and first_delta_ms is None:
+                        first_delta_ms = _elapsed_ms(started)
+                    if event.type == "error":
+                        error_code = event.code or "MODEL_STREAM_FAILED"
+                    yield event
         except ApiError as error:
             error_code = error.code
             yield StreamEvent(type="error", code=error.code, message=error.message)
@@ -657,7 +661,7 @@ class ModelService:
                     message="This provider requires a credential before it can be used.",
                     status_code=409,
                 )
-        return ProviderTarget(
+        target = ProviderTarget(
             provider_id=provider.id,
             provider_type=cast(ProviderType, provider.provider_type),
             base_url=provider.base_url,
@@ -666,6 +670,11 @@ class ModelService:
             model_key=model_key,
             credential=credential,
         )
+        # Resolve an immutable target, then return the read connection BEFORE queueing
+        # or awaiting slow provider I/O. Never commit caller-owned pending writes.
+        if not (self.session.new or self.session.dirty or self.session.deleted):
+            self.session.commit()
+        return target
 
     def _require_provider(self, provider_id: str) -> ModelProviderModel:
         provider = self.providers.get(provider_id)
@@ -731,12 +740,14 @@ class ModelService:
             status_code = 402
         elif error.code in {"MODEL_NOT_FOUND", "MODEL_INVALID_REQUEST"}:
             status_code = 400
-        elif error.code == "MODEL_RATE_LIMITED":
+        elif error.code in {"MODEL_RATE_LIMITED", "MODEL_BUSY"}:
             status_code = 429
         elif error.code == "MODEL_TIMEOUT":
             status_code = 504
 
         details: dict[str, object] = {"retryable": error.retryable}
+        if error.code == "MODEL_BUSY":
+            details["retry_after_seconds"] = 1
         if error.provider_status is not None:
             details["provider_status"] = error.provider_status
         return ApiError(

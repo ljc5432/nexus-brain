@@ -69,5 +69,6 @@ pub struct LocalApiUploadRequest {
 #[derive(Debug, Clone, Serialize)]
 pub struct LocalApiResponse {
     pub status: u16,
+    pub retry_after_seconds: Option<u64>,
     pub body: Value,
 }

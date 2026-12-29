@@ -1,27 +1,27 @@
 {
-    "platform":  "windows-x86_64",
-    "python_series":  "3.12",
-    "python_version":  "3.12.3",
-    "pip_version":  "24.0",
-    "source":  "requirements/base.txt",
-    "base_sha256_parts":  [
-                              "2491eda1",
-                              "95c6a5da",
-                              "5fdc26b1",
-                              "54d26a94",
-                              "ef14fcc7",
-                              "a2738d28",
-                              "09d1a987",
-                              "c08463af"
-                          ],
-    "lock_sha256_parts":  [
-                              "139e084c",
-                              "c6f05d3d",
-                              "0cc43740",
-                              "5ea2e527",
-                              "22b16bf5",
-                              "182be20f",
-                              "28e89579",
-                              "db14fa9b"
-                          ]
+  "platform": "windows-x86_64",
+  "python_series": "3.12",
+  "python_version": "3.12.3",
+  "pip_version": "24.0",
+  "source": "requirements/base.txt",
+  "base_sha256_parts": [
+    "fa4b5dfe",
+    "df3e616d",
+    "845ac1d4",
+    "5aa71d0f",
+    "25112546",
+    "79a2b703",
+    "d3eb5ea6",
+    "230dbd21"
+  ],
+  "lock_sha256_parts": [
+    "ccfe5773",
+    "bc590b1a",
+    "369b8844",
+    "4205e231",
+    "7b09c08a",
+    "c640b42d",
+    "d139affd",
+    "238dcf4e"
+  ]
 }

@@ -26,6 +26,9 @@ def create_sqlite_engine(database_path: Path) -> Engine:
         sqlite_url(database_path),
         connect_args={"check_same_thread": False},
         pool_pre_ping=True,
+        pool_size=8,
+        max_overflow=0,
+        pool_timeout=1.0,
     )
 
     @event.listens_for(engine, "connect")

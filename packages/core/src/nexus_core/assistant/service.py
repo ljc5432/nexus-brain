@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from datetime import timedelta
 from time import perf_counter
 from typing import cast
@@ -137,7 +138,7 @@ class AssistantService:
         self,
         conversation_id: str,
         payload: AssistantMessageRequest,
-    ) -> AsyncIterator[AssistantStreamEvent]:
+    ) -> AsyncGenerator[AssistantStreamEvent, None]:
         operation_started = perf_counter()
         conversation = self._require_conversation(conversation_id)
         recent_user_messages = self.messages.recent_user_contents(conversation.id, limit=4)
@@ -179,14 +180,15 @@ class AssistantService:
                 ),
             },
         )
-        yield AssistantStreamEvent(
-            type="started",
-            conversation_id=conversation.id,
-            user_message_id=user_message.id,
-            assistant_message_id=assistant_message.id,
-        )
-
+        chunks: list[str] = []
         try:
+            yield AssistantStreamEvent(
+                type="started",
+                conversation_id=conversation.id,
+                user_message_id=user_message.id,
+                assistant_message_id=assistant_message.id,
+            )
+
             retrieval = await self.retrieval.retrieve(
                 RetrievalRequest(
                     workspace_id=conversation.workspace_id,
@@ -304,63 +306,65 @@ class AssistantService:
                 )
             )
 
-            chunks: list[str] = []
             generation_started = perf_counter()
             first_delta_ms: int | None = None
-            async for event in self.models.stream(
-                GenerationRequest(
-                    model_id=generation_model_id,
-                    input=prompt,
-                    max_output_tokens=payload.max_output_tokens,
-                    temperature=payload.temperature,
+            async with aclosing(
+                self.models.stream(
+                    GenerationRequest(
+                        model_id=generation_model_id,
+                        input=prompt,
+                        max_output_tokens=payload.max_output_tokens,
+                        temperature=payload.temperature,
+                    )
                 )
-            ):
-                if event.type == "delta" and event.delta:
-                    if first_delta_ms is None:
-                        first_delta_ms = _elapsed_ms(generation_started)
-                    chunks.append(event.delta)
-                    yield AssistantStreamEvent(
-                        type="delta",
-                        conversation_id=conversation.id,
-                        user_message_id=user_message.id,
-                        assistant_message_id=assistant_message.id,
-                        delta=event.delta,
-                    )
-                elif event.type == "error":
-                    stream_error_code = event.code or "MODEL_STREAM_FAILED"
-                    self._mark_failed(
-                        assistant_message,
-                        code=stream_error_code,
-                        content="".join(chunks),
-                    )
-                    record_event(
-                        "assistant.failed",
-                        component="assistant",
-                        status="failed",
-                        duration_ms=_elapsed_ms(operation_started),
-                        metric="assistant",
-                        error_code=stream_error_code,
-                        workspace_id=conversation.workspace_id,
-                        conversation_id=conversation.id,
-                        message_id=assistant_message.id,
-                        operation_id=assistant_message.id,
-                        attributes={
-                            "mode": payload.mode,
-                            "retrieval_ms": retrieval.trace.total_ms,
-                            "model_ttft_ms": first_delta_ms,
-                            "generation_ms": _elapsed_ms(generation_started),
-                        },
-                    )
-                    await self._maybe_rollup_memory(conversation, allow_model=False)
-                    yield AssistantStreamEvent(
-                        type="error",
-                        conversation_id=conversation.id,
-                        user_message_id=user_message.id,
-                        assistant_message_id=assistant_message.id,
-                        code=event.code or "MODEL_STREAM_FAILED",
-                        message_text=event.message or "Model generation failed.",
-                    )
-                    return
+            ) as model_events:
+                async for event in model_events:
+                    if event.type == "delta" and event.delta:
+                        if first_delta_ms is None:
+                            first_delta_ms = _elapsed_ms(generation_started)
+                        chunks.append(event.delta)
+                        yield AssistantStreamEvent(
+                            type="delta",
+                            conversation_id=conversation.id,
+                            user_message_id=user_message.id,
+                            assistant_message_id=assistant_message.id,
+                            delta=event.delta,
+                        )
+                    elif event.type == "error":
+                        stream_error_code = event.code or "MODEL_STREAM_FAILED"
+                        self._mark_failed(
+                            assistant_message,
+                            code=stream_error_code,
+                            content="".join(chunks),
+                        )
+                        record_event(
+                            "assistant.failed",
+                            component="assistant",
+                            status="failed",
+                            duration_ms=_elapsed_ms(operation_started),
+                            metric="assistant",
+                            error_code=stream_error_code,
+                            workspace_id=conversation.workspace_id,
+                            conversation_id=conversation.id,
+                            message_id=assistant_message.id,
+                            operation_id=assistant_message.id,
+                            attributes={
+                                "mode": payload.mode,
+                                "retrieval_ms": retrieval.trace.total_ms,
+                                "model_ttft_ms": first_delta_ms,
+                                "generation_ms": _elapsed_ms(generation_started),
+                            },
+                        )
+                        await self._maybe_rollup_memory(conversation, allow_model=False)
+                        yield AssistantStreamEvent(
+                            type="error",
+                            conversation_id=conversation.id,
+                            user_message_id=user_message.id,
+                            assistant_message_id=assistant_message.id,
+                            code=event.code or "MODEL_STREAM_FAILED",
+                            message_text=event.message or "Model generation failed.",
+                        )
+                        return
 
             raw_answer = "".join(chunks).strip()
             if not raw_answer:
@@ -467,6 +471,14 @@ class AssistantService:
                 code="ASSISTANT_INTERNAL_ERROR",
                 message_text="The assistant request failed.",
             )
+        finally:
+            # Client disconnect / generator close must leave a terminal turn. No
+            # extra model call or await belongs in cancellation cleanup.
+            if assistant_message.status == "pending":
+                self.session.rollback()
+                message = self.messages.get(assistant_message.id)
+                if message is not None and message.status == "pending":
+                    self._mark_failed(message, code="ASSISTANT_CANCELLED", content="".join(chunks))
 
     def _memory_context(
         self,

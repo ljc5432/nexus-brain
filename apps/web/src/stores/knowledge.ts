@@ -23,6 +23,7 @@ export const useKnowledgeStore = defineStore("knowledge", () => {
   const loading = ref(false);
   const uploading = ref(false);
   const error = ref<string | null>(null);
+  let generation = 0;
   let pollTimer: number | null = null;
 
   const latestJobByDocument = computed(() => {
@@ -35,6 +36,8 @@ export const useKnowledgeStore = defineStore("knowledge", () => {
 
   async function initialize(nextWorkspaceId: string | null): Promise<void> {
     stopPolling();
+    generation += 1;
+    loading.value = false;
     workspaceId.value = nextWorkspaceId;
     documents.value = [];
     jobs.value = [];
@@ -47,6 +50,7 @@ export const useKnowledgeStore = defineStore("knowledge", () => {
 
   async function refresh(): Promise<void> {
     if (!workspaceId.value || loading.value) return;
+    const refreshGeneration = generation;
     loading.value = true;
     try {
       const id = encodeURIComponent(workspaceId.value);
@@ -61,15 +65,17 @@ export const useKnowledgeStore = defineStore("knowledge", () => {
           ? Promise.resolve(uploadPolicy.value)
           : localApiRequest<UploadPolicy>("GET", "/api/v1/knowledge/upload-policy"),
       ]);
+      if (refreshGeneration !== generation) return;
       documents.value = documentList.items;
       jobs.value = jobList.items;
       status.value = knowledgeStatus;
       uploadPolicy.value = policy;
       error.value = null;
     } catch (reason) {
+      if (refreshGeneration !== generation) return;
       error.value = reason instanceof Error ? reason.message : String(reason);
     } finally {
-      loading.value = false;
+      if (refreshGeneration === generation) loading.value = false;
     }
   }
 
@@ -78,6 +84,7 @@ export const useKnowledgeStore = defineStore("knowledge", () => {
     if (uploadPolicy.value && file.size > uploadPolicy.value.max_upload_bytes) {
       throw new Error("The selected file exceeds the local upload size limit.");
     }
+    if (uploading.value) throw new Error("Wait for the current upload to finish.");
     uploading.value = true;
     error.value = null;
     try {

@@ -1,0 +1,118 @@
+{
+  "environment": {
+    "os": "Windows",
+    "python": "3.12.3",
+    "cpu_count": 24
+  },
+  "fixture": {
+    "provider_capacity": 4,
+    "provider_delay_ms": 200,
+    "parser_added_delay_ms": 50,
+    "index": "in-memory",
+    "transport": "loopback TCP HTTP",
+    "data": "generated synthetic only"
+  },
+  "model_wave": {
+    "requests": 32,
+    "statuses": {
+      "200": 24,
+      "429": 8
+    },
+    "codes": {
+      "ok": 24,
+      "MODEL_BUSY": 8
+    },
+    "provider_peak": 4,
+    "provider_429": 0,
+    "duration_s": 1.423,
+    "completed_latency": {
+      "count": 24,
+      "p50_ms": 948.68,
+      "p95_ms": 1420.17,
+      "max_ms": 1421.05
+    }
+  },
+  "same_conversation": {
+    "requests": 8,
+    "statuses": {
+      "200": 1,
+      "409": 7
+    },
+    "completed": 1,
+    "persisted_messages": 2
+  },
+  "ingestion": {
+    "uploads": 20,
+    "http_statuses": {
+      "201": 16,
+      "429": 4
+    },
+    "accepted": 16,
+    "job_statuses": {
+      "succeeded": 16
+    },
+    "worker_slots": 2,
+    "drain_s": 2.302,
+    "indexed_chunks": 16,
+    "completed_per_second": 6.95,
+    "attempts": 16,
+    "jobs_with_multiple_attempts": 0
+  },
+  "mixed": {
+    "assistant_requests": 8,
+    "assistant_completed": 8,
+    "assistant_statuses": {
+      "200": 8
+    },
+    "ingestion_jobs": 12,
+    "ingestion_statuses": {
+      "succeeded": 12
+    },
+    "provider_429": 0,
+    "duration_s": 2.05
+  },
+  "health_latency": {
+    "count": 508,
+    "p50_ms": 2.64,
+    "p95_ms": 15.77,
+    "max_ms": 439.68
+  },
+  "phase_health_latency": {
+    "model_wave": {
+      "count": 34,
+      "p50_ms": 12.24,
+      "p95_ms": 109.41,
+      "max_ms": 126.75
+    },
+    "same_conversation": {
+      "count": 26,
+      "p50_ms": 2.09,
+      "p95_ms": 11.68,
+      "max_ms": 18.31
+    },
+    "upload_backlog": {
+      "count": 104,
+      "p50_ms": 2.86,
+      "p95_ms": 5.81,
+      "max_ms": 8.82
+    },
+    "ingestion": {
+      "count": 131,
+      "p50_ms": 2.08,
+      "p95_ms": 13.91,
+      "max_ms": 439.68
+    },
+    "mixed": {
+      "count": 213,
+      "p50_ms": 2.74,
+      "p95_ms": 14.55,
+      "max_ms": 79.2
+    }
+  },
+  "event_loop_lag": {
+    "count": 508,
+    "p50_ms": 5.0,
+    "p95_ms": 6.0,
+    "max_ms": 22.0
+  }
+}

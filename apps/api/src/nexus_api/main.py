@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import Depends, FastAPI, Request, Response, status
 from nexus_core.action import ToolRegistry, build_builtin_tool_registry
+from nexus_core.concurrency import FileSlots, run_sync_joined
 from nexus_core.config import Settings, get_settings
 from nexus_core.errors import install_exception_handlers
 from nexus_core.http_middleware import RequestContextMiddleware
@@ -25,7 +26,10 @@ from nexus_core.observability.retention import (
 from nexus_core.release_identity import PRODUCT_VERSION, release_identity_payload
 from nexus_core.runtime_auth import require_runtime_token, runtime_token_header
 from nexus_core.storage import StorageRuntime
+from nexus_core.storage.models import ConversationMessageModel, utc_now
+from sqlalchemy import update
 
+from nexus_api.concurrency import AdmissionMiddleware
 from nexus_api.dependencies import require_product_runtime_token
 from nexus_api.routes.action import router as action_router
 from nexus_api.routes.assistant import router as assistant_router
@@ -65,7 +69,7 @@ def create_app(
     configure_logging(resolved.log_level, service="api", logs_dir=paths.logs_dir)
 
     @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async def owned_lifespan(app: FastAPI) -> AsyncIterator[None]:
         probe = paths.runtime_dir / "api-readiness.probe"
         probe.write_text("ready", encoding="utf-8")
         probe.unlink(missing_ok=True)
@@ -75,7 +79,18 @@ def create_app(
         model_runtime = ModelGatewayRuntime(
             credential_store=credential_store,
             http_client=model_http_client,
+            concurrency_dir=paths.runtime_dir / "concurrency",
+            max_concurrency=resolved.model_max_concurrency,
+            max_waiters=resolved.model_max_waiters,
+            queue_timeout=resolved.model_queue_timeout_seconds,
         )
+        with storage.session() as session:
+            session.execute(
+                update(ConversationMessageModel)
+                .where(ConversationMessageModel.status == "pending")
+                .values(status="failed", error_code="ASSISTANT_INTERRUPTED", updated_at=utc_now())
+            )
+            session.commit()
         vector_index = QdrantVectorIndex(resolved.qdrant_url) if resolved.qdrant_url else None
 
         def cleanup_observability_files() -> None:
@@ -114,7 +129,7 @@ def create_app(
         async def retention_loop() -> None:
             while True:
                 await asyncio.sleep(DEFAULT_CLEANUP_INTERVAL_SECONDS)
-                cleanup_observability_files()
+                await run_sync_joined(cleanup_observability_files)
 
         retention_task = asyncio.create_task(
             retention_loop(),
@@ -137,6 +152,12 @@ def create_app(
             await model_runtime.close()
             storage.close()
 
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        with FileSlots(paths.runtime_dir / "concurrency").hold("api-process"):
+            async with owned_lifespan(app):
+                yield
+
     app = FastAPI(
         title="Nexus-Brain API",
         version=PRODUCT_VERSION,
@@ -145,6 +166,7 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.settings = resolved
+    app.add_middleware(AdmissionMiddleware, settings=resolved)
     app.add_middleware(RequestContextMiddleware)
     install_exception_handlers(app)
 

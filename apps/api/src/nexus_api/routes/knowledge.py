@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from functools import partial
 from typing import Annotated
 
 from fastapi import APIRouter, File, Form, Query, UploadFile, status
+from nexus_core.concurrency import run_sync_joined
 from nexus_core.knowledge.schemas import (
     ChunkList,
     DocumentInspectorRead,
@@ -54,11 +56,14 @@ async def upload_document(
 ) -> dict[str, DocumentRead | IngestionJobRead]:
     # Read one byte beyond the configured limit so oversized uploads are rejected deterministically.
     content = await file.read(service.max_upload_bytes + 1)
-    document, job = service.upload_document(
-        workspace_id=workspace_id,
-        filename=file.filename,
-        media_type=file.content_type,
-        content=content,
+    document, job = await run_sync_joined(
+        partial(
+            service.upload_document,
+            workspace_id=workspace_id,
+            filename=file.filename,
+            media_type=file.content_type,
+            content=content,
+        )
     )
     return {"document": document, "job": job}
 

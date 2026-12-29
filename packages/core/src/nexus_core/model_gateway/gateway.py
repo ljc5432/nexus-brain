@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
 import httpx
 
+from nexus_core.concurrency import CapacityError, ModelAdmission
 from nexus_core.model_gateway.errors import ModelGatewayError, error_for_status
 from nexus_core.model_gateway.schemas import (
     GenerationRead,
@@ -53,10 +55,27 @@ class ModelGateway:
         *,
         sleep: Sleep = asyncio.sleep,
         backoff_base_seconds: float = 0.25,
+        admission: ModelAdmission | None = None,
     ) -> None:
         self.client = client
         self.sleep = sleep
         self.backoff_base_seconds = backoff_base_seconds
+        self.admission = admission
+
+    @asynccontextmanager
+    async def _slot(self) -> AsyncIterator[None]:
+        try:
+            if self.admission is None:
+                yield
+            else:
+                async with self.admission.slot():
+                    yield
+        except CapacityError as error:
+            raise ModelGatewayError(
+                code="MODEL_BUSY",
+                message="Local model capacity is busy. Try again shortly.",
+                retryable=True,
+            ) from error
 
     async def list_models(self, target: ProviderTarget) -> list[str]:
         response = await self._request(target, "GET", "/v1/models")
@@ -212,7 +231,30 @@ class ModelGateway:
         input_text: str,
         max_output_tokens: int | None,
         temperature: float | None,
-    ) -> AsyncIterator[StreamEvent]:
+    ) -> AsyncGenerator[StreamEvent, None]:
+        # Own the slot until the stream is exhausted, closed or cancelled, not just headers.
+        async with (
+            self._slot(),
+            aclosing(
+                self._stream(
+                    target,
+                    input_text=input_text,
+                    max_output_tokens=max_output_tokens,
+                    temperature=temperature,
+                )
+            ) as events,
+        ):
+            async for event in events:
+                yield event
+
+    async def _stream(
+        self,
+        target: ProviderTarget,
+        *,
+        input_text: str,
+        max_output_tokens: int | None,
+        temperature: float | None,
+    ) -> AsyncGenerator[StreamEvent, None]:
         if target.provider_type == "openai":
             body: dict[str, Any] = {
                 "model": target.model_key,
@@ -288,6 +330,18 @@ class ModelGateway:
         yield StreamEvent(type="completed")
 
     async def _request(
+        self,
+        target: ProviderTarget,
+        method: str,
+        path: str,
+        *,
+        json_body: dict[str, Any] | None = None,
+    ) -> httpx.Response:
+        # A logical call owns one slot across all retries/backoff; retries cannot fan out.
+        async with self._slot():
+            return await self._request_unlimited(target, method, path, json_body=json_body)
+
+    async def _request_unlimited(
         self,
         target: ProviderTarget,
         method: str,

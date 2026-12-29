@@ -97,6 +97,7 @@ def get_knowledge_service(
         session,
         files_root=paths.files_dir,
         max_upload_bytes=settings.max_upload_bytes,
+        max_backlog=settings.ingestion_max_backlog,
     )
 
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
@@ -31,7 +32,8 @@ async def stream(payload: GenerationRequest, service: ModelServiceDependency) ->
     async def events() -> AsyncIterator[str]:
         # NDJSON gives the Rust bridge a simple framing contract. Provider-specific SSE never leaks
         # beyond the gateway adapter boundary.
-        async for event in service.stream(payload):
-            yield f"{event.model_dump_json()}\n"
+        async with aclosing(service.stream(payload)) as model_events:
+            async for event in model_events:
+                yield f"{event.model_dump_json()}\n"
 
     return StreamingResponse(events(), media_type="application/x-ndjson")
