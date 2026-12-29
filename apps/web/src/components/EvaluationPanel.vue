@@ -168,7 +168,7 @@ async function reviewFeedback(candidate: FeedbackCandidate, decision: "confirm" 
     <aside class="evaluation-sidebar">
       <div class="action-sidebar-head">
         <div>
-          <p class="eyebrow">S10 · EVALUATION</p>
+          <p class="eyebrow">评估中心</p>
           <strong>{{ workspaceName ?? "Global quality system" }}</strong>
         </div>
         <button type="button" class="secondary small" :disabled="evaluation.loading" @click="evaluation.refresh">
@@ -201,7 +201,7 @@ async function reviewFeedback(candidate: FeedbackCandidate, decision: "confirm" 
       <header class="action-main-head">
         <div>
           <p class="eyebrow">RELEASE QUALITY SYSTEM</p>
-          <h2>Dataset → metrics → judge → reliability/security → release gate</h2>
+          <h2>用版本化数据集检查质量与发布门禁</h2>
           <p class="muted">All displayed values come from persisted evaluation results. Missing metrics remain missing.</p>
         </div>
       </header>
@@ -210,7 +210,7 @@ async function reviewFeedback(candidate: FeedbackCandidate, decision: "confirm" 
         <div class="action-section-head">
           <div>
             <p class="eyebrow">RUN</p>
-            <h3>Evaluate a versioned dataset</h3>
+            <h3>运行数据集评估</h3>
           </div>
           <span>{{ evaluation.datasets.length }} datasets</span>
         </div>
@@ -284,7 +284,7 @@ async function reviewFeedback(candidate: FeedbackCandidate, decision: "confirm" 
 
         <section class="action-section">
           <div class="action-section-head">
-            <div><p class="eyebrow">G10 RULES</p><h3>Quality and hard safety gates</h3></div>
+            <div><p class="eyebrow">G10 RULES</p><h3>质量与安全门禁</h3></div>
             <span>{{ evaluation.detail.gate?.rules.length ?? 0 }} rules</span>
           </div>
           <div class="evaluation-rule-grid">
@@ -306,7 +306,7 @@ async function reviewFeedback(candidate: FeedbackCandidate, decision: "confirm" 
 
         <section class="action-section">
           <div class="action-section-head">
-            <div><p class="eyebrow">CASES</p><h3>Case-level evidence</h3></div>
+            <div><p class="eyebrow">CASES</p><h3>逐例结果与依据</h3></div>
             <span>{{ evaluation.detail.cases.length }} cases</span>
           </div>
           <div class="evaluation-case-list">
@@ -328,7 +328,7 @@ async function reviewFeedback(candidate: FeedbackCandidate, decision: "confirm" 
       </template>
 
       <section class="action-section">
-        <div class="action-section-head"><div><p class="eyebrow">COMPARE</p><h3>Baseline vs candidate</h3></div></div>
+        <div class="action-section-head"><div><p class="eyebrow">COMPARE</p><h3>基线与候选版本对比</h3></div></div>
         <div class="evaluation-compare-controls">
           <label>
             Baseline
@@ -358,7 +358,7 @@ async function reviewFeedback(candidate: FeedbackCandidate, decision: "confirm" 
 
       <section class="action-section">
         <div class="action-section-head">
-          <div><p class="eyebrow">FEEDBACK → EVAL</p><h3>Human-reviewed case candidates</h3></div>
+          <div><p class="eyebrow">FEEDBACK → EVAL</p><h3>人工确认的评估候选</h3></div>
           <span>{{ pendingFeedback.length }} pending</span>
         </div>
         <div class="evaluation-form-grid">

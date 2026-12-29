@@ -31,6 +31,24 @@ const retrievalLoading = ref(false);
 const retrievalError = ref<string | null>(null);
 const retrievalResult = ref<RetrievalResponse | null>(null);
 const panel = ref<HTMLElement | null>(null);
+let opener: HTMLElement | null = null;
+watch(() => props.open, async (open) => {
+  if (open) {
+    opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    await nextTick();
+    panel.value?.querySelector<HTMLButtonElement>("button")?.focus();
+  } else opener?.focus();
+});
+function dialogKeydown(event: KeyboardEvent): void {
+  if (event.key === "Escape") { event.stopPropagation(); emit("close"); return; }
+  if (event.key !== "Tab") return;
+  const controls = Array.from(panel.value?.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex='0']") ?? []).filter((element) => element.offsetParent !== null);
+  const first = controls[0];
+  const last = controls.at(-1);
+  if (!first || !last) { event.preventDefault(); return; }
+  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+}
 
 const tabs = ["overview", "structure", "chunks", "quality", "retrieval"] as const;
 const activeTab = ref<(typeof tabs)[number]>("overview");
@@ -143,21 +161,21 @@ function score(value: number | null): string {
 
 <template>
   <div v-if="open" class="inspector-backdrop" @click.self="emit('close')">
-    <section ref="panel" class="inspector-panel" role="dialog" aria-modal="true" aria-label="Document Inspector">
+    <section ref="panel" @keydown="dialogKeydown" class="inspector-panel" role="dialog" aria-modal="true" aria-label="文档详情">
       <header class="inspector-header">
         <div>
           <p class="eyebrow">DOCUMENT INSPECTOR</p>
-          <h2>{{ inspector?.overview.title ?? "Loading document…" }}</h2>
+          <h2>{{ inspector?.overview.title ?? "正在读取文档…" }}</h2>
           <p v-if="inspector" class="muted">{{ inspector.overview.original_filename }}</p>
         </div>
-        <button type="button" class="secondary small" @click="emit('close')">Close</button>
+        <button type="button" class="secondary small" @click="emit('close')">关闭</button>
       </header>
 
-      <div v-if="loading" class="inspector-loading">Loading persisted Document IR and quality data…</div>
+      <div v-if="loading" class="inspector-loading">正在读取文档结构与解析质量…</div>
       <div v-else-if="error" class="error">{{ error }}</div>
 
       <template v-else-if="inspector">
-        <nav class="inspector-tabs" aria-label="Inspector sections">
+        <nav class="inspector-tabs" aria-label="文档详情分类">
           <button
             v-for="tab in tabs"
             :key="tab"
@@ -166,25 +184,25 @@ function score(value: number | null): string {
             :class="{ active: activeTab === tab }"
             @click="activeTab = tab"
           >
-            {{ tab }}
+            {{ ({ overview: "概览", structure: "文档结构", chunks: "知识片段", quality: "解析质量", retrieval: "检索验证" })[tab] }}
           </button>
         </nav>
 
         <div v-if="activeTab === 'overview'" class="inspector-content">
           <div class="inspector-metrics">
-            <article><span>Status</span><strong>{{ inspector.overview.status }}</strong></article>
-            <article><span>Parser</span><strong>{{ inspector.overview.parser_id }}</strong></article>
-            <article><span>Chunk strategy</span><strong>{{ inspector.overview.chunk_strategy }}</strong></article>
-            <article><span>Planned chunks</span><strong>{{ inspector.overview.chunk_count }}</strong></article>
-            <article><span>Indexed chunks</span><strong>{{ inspector.overview.indexed_chunk_count }}</strong></article>
-            <article><span>Pages</span><strong>{{ inspector.overview.page_count || "—" }}</strong></article>
+            <article><span>状态</span><strong>{{ inspector.overview.status }}</strong></article>
+            <article><span>解析器</span><strong>{{ inspector.overview.parser_id }}</strong></article>
+            <article><span>分块策略</span><strong>{{ inspector.overview.chunk_strategy }}</strong></article>
+            <article><span>计划片段</span><strong>{{ inspector.overview.chunk_count }}</strong></article>
+            <article><span>索引片段</span><strong>{{ inspector.overview.indexed_chunk_count }}</strong></article>
+            <article><span>页数</span><strong>{{ inspector.overview.page_count || "—" }}</strong></article>
             <article><span>Sheets</span><strong>{{ inspector.overview.sheet_count || "—" }}</strong></article>
             <article><span>OCR</span><strong>{{ inspector.overview.ocr_used ? "fallback used" : "not used" }}</strong></article>
             <article><span>Total ingestion</span><strong>{{ duration(inspector.overview.ingestion_duration_ms) }}</strong></article>
             <article><span>Parsing</span><strong>{{ duration(inspector.quality.parsing.parsing_ms) }}</strong></article>
             <article><span>Chunking</span><strong>{{ duration(inspector.quality.chunking.chunking_ms) }}</strong></article>
             <article><span>Embedding</span><strong>{{ inspector.overview.embedding_dimensions ? `${inspector.overview.embedding_dimensions}D` : "—" }}</strong></article>
-            <article><span>Quality</span><strong>{{ inspector.quality.status }}</strong></article>
+            <article><span>质量状态</span><strong>{{ inspector.quality.status }}</strong></article>
           </div>
           <dl class="inspector-details">
             <dt>Document IR</dt><dd>{{ inspector.overview.document_ir_schema }}</dd>
@@ -227,7 +245,7 @@ function score(value: number | null): string {
             :data-chunk-index="chunk.index"
           >
             <div class="chunk-head">
-              <strong>Chunk #{{ chunk.index }}</strong>
+              <strong>片段 #{{ chunk.index }}</strong>
               <span>{{ chunk.char_count }} chars</span>
             </div>
             <div class="chunk-provenance">
@@ -257,7 +275,7 @@ function score(value: number | null): string {
 
           <div class="quality-grid">
             <article><span>Text structure</span><strong>{{ percent(inspector.quality.coverage.text_coverage) }}</strong></article>
-            <article><span>Table structure</span><strong>{{ percent(inspector.quality.coverage.table_coverage) }}</strong></article>
+            <article><span>表格结构</span><strong>{{ percent(inspector.quality.coverage.table_coverage) }}</strong></article>
             <article><span>Formula structure</span><strong>{{ percent(inspector.quality.coverage.formula_coverage) }}</strong></article>
             <article><span>Image structure</span><strong>{{ percent(inspector.quality.coverage.image_coverage) }}</strong></article>
             <article><span>Source coverage</span><strong>{{ percent(inspector.quality.chunking.source_element_coverage) }}</strong></article>
@@ -289,11 +307,11 @@ function score(value: number | null): string {
               <input
                 v-model="retrievalQuery"
                 type="search"
-                placeholder="Ask a question to inspect Top-K evidence"
+                placeholder="输入问题，检查召回的证据"
                 autocomplete="off"
               />
               <button type="submit" :disabled="retrievalLoading || !retrievalQuery.trim()">
-                {{ retrievalLoading ? "Retrieving…" : "Retrieve" }}
+                {{ retrievalLoading ? "正在检索…" : "检索" }}
               </button>
             </div>
           </form>
@@ -317,7 +335,7 @@ function score(value: number | null): string {
             </div>
 
             <section class="retrieval-results">
-              <h3>Top-K chunks</h3>
+              <h3>召回片段</h3>
               <article v-for="hit in retrievalResult.hits" :key="hit.chunk_id" class="retrieval-hit">
                 <div class="chunk-head">
                   <strong>#{{ hit.final_rank }} · Chunk {{ hit.chunk_index }}</strong>
@@ -332,11 +350,11 @@ function score(value: number | null): string {
                 </div>
                 <pre>{{ hit.text }}</pre>
               </article>
-              <div v-if="!retrievalResult.hits.length" class="empty-state">No evidence matched this query.</div>
+              <div v-if="!retrievalResult.hits.length" class="empty-state">未找到匹配的文档依据。</div>
             </section>
 
             <section class="retrieval-results">
-              <h3>Assembled context</h3>
+              <h3>拼接后的上下文</h3>
               <p class="muted">{{ retrievalResult.context.total_chars }} chars<span v-if="retrievalResult.context.truncated"> · truncated by budget</span></p>
               <article v-for="passage in retrievalResult.context.passages" :key="passage.primary_chunk_id" class="retrieval-hit">
                 <div class="chunk-provenance">

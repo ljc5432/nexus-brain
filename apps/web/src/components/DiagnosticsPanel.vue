@@ -71,9 +71,9 @@ onMounted(() => {
   <section class="diagnostics-shell">
     <header class="diagnostics-header">
       <div>
-        <p class="eyebrow">S6 · OBSERVABILITY</p>
-        <h2>Diagnostics</h2>
-        <p>Local traces, timings and failures without prompts, responses, document bodies or secrets.</p>
+        <p class="eyebrow">运行诊断</p>
+        <h2>了解本机服务的运行状态</h2>
+        <p>查看本机服务、耗时与失败记录；诊断数据不包含问题、回答、文档正文或密钥。</p>
       </div>
       <div class="actions diagnostics-actions">
         <button type="button" :disabled="diagnostics.loading" @click="diagnostics.refresh">

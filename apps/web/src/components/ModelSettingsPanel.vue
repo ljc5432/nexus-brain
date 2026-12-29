@@ -250,7 +250,7 @@ async function runGeneration(streaming: boolean): Promise<void> {
       <div class="section-heading">
         <div>
           <p class="eyebrow">MODEL PROVIDERS</p>
-          <h2>Gateway</h2>
+          <h2>模型连接</h2>
         </div>
       </div>
 
@@ -305,7 +305,7 @@ async function runGeneration(streaming: boolean): Promise<void> {
 
     <div class="settings-main">
       <div v-if="!selectedProvider" class="panel-card empty-state">
-        Add or select a provider to configure the S3 model gateway.
+        添加或选择服务商，配置模型连接。
       </div>
 
       <template v-else>
@@ -386,7 +386,7 @@ async function runGeneration(streaming: boolean): Promise<void> {
           <div class="section-heading">
             <div>
               <p class="eyebrow">MODEL REGISTRY</p>
-              <h2>Models & capabilities</h2>
+              <h2>模型与能力</h2>
             </div>
           </div>
           <div class="model-register-row">
@@ -444,7 +444,7 @@ async function runGeneration(streaming: boolean): Promise<void> {
           <div class="section-heading">
             <div>
               <p class="eyebrow">DEFAULT ROUTING</p>
-              <h2>Model bindings</h2>
+              <h2>默认模型</h2>
             </div>
           </div>
           <div class="default-grid">
@@ -474,7 +474,7 @@ async function runGeneration(streaming: boolean): Promise<void> {
           <div class="section-heading">
             <div>
               <p class="eyebrow">GATEWAY SMOKE TEST</p>
-              <h2>Generation transport</h2>
+              <h2>生成连接测试</h2>
             </div>
           </div>
           <textarea v-model="testPrompt" rows="4" />

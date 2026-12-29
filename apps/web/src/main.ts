@@ -7,3 +7,5 @@ import "./styles.css";
 const app = createApp(App);
 app.use(createPinia());
 app.mount("#app");
+
+import "./workspace.css";

@@ -122,18 +122,18 @@ async function resolveEdit(approval: ActionApproval): Promise<void> {
     <aside class="action-sidebar">
       <div class="action-sidebar-head">
         <div>
-          <p class="eyebrow">S9 · ACTIONGRAPH</p>
+          <p class="eyebrow">行动任务</p>
           <strong>{{ workspaceName ?? "No Workspace" }}</strong>
         </div>
         <button type="button" class="secondary small" :disabled="action.loading" @click="action.refresh">
-          Refresh
+          刷新
         </button>
       </div>
 
       <div class="action-run-list">
-        <p v-if="action.loading" class="muted">Loading Action runs…</p>
+        <p v-if="action.loading" class="muted">正在加载行动记录…</p>
         <p v-else-if="action.runs.length === 0" class="empty-copy">
-          Start a controlled ActionGraph run.
+          从目标开始，创建经过策略检查与审批的行动。
         </p>
         <button
           v-for="run in action.runs"
@@ -157,9 +157,9 @@ async function resolveEdit(approval: ActionApproval): Promise<void> {
       <header class="action-main-head">
         <div>
           <p class="eyebrow">CONTROLLED EXECUTION</p>
-          <h2>Plan → policy → approval → execute → verify</h2>
+          <h2>制定计划，审核后执行并验证结果</h2>
           <p class="muted">
-            Side effects are blocked until deterministic policy and required human approval pass.
+            涉及写入的操作需通过策略检查和必要的人工审批。
           </p>
         </div>
       </header>
@@ -169,18 +169,18 @@ async function resolveEdit(approval: ActionApproval): Promise<void> {
           v-model="draft"
           rows="3"
           :disabled="!hasWorkspace || action.creating"
-          placeholder="Describe a goal for the agent to execute with registered tools…"
+          placeholder="描述需要通过工具执行的目标…"
         />
         <div class="action-composer-foot">
-          <span v-if="!hasWorkspace" class="muted">Select a Workspace first.</span>
+          <span v-if="!hasWorkspace" class="muted">请先选择工作区。</span>
           <span v-else-if="!defaultActionModel" class="action-warning">
-            The default generation model must support structured output.
+            默认生成模型需要支持结构化输出。
           </span>
           <span v-else class="muted">
             Model · {{ defaultActionModel.display_name ?? defaultActionModel.model_key }}
           </span>
           <button type="submit" :disabled="!canCreate">
-            {{ action.creating ? "Starting…" : "Start Action" }}
+            {{ action.creating ? "正在创建…" : "创建行动" }}
           </button>
         </div>
       </form>
@@ -189,7 +189,7 @@ async function resolveEdit(approval: ActionApproval): Promise<void> {
         {{ localError || action.error }}
       </p>
 
-      <div v-if="!action.activeRun" class="action-empty">No Action run selected.</div>
+      <div v-if="!action.activeRun" class="action-empty">尚未选择行动记录。</div>
 
       <div v-else class="action-detail">
         <section class="action-status-card" :class="action.activeRun.status">
@@ -263,7 +263,7 @@ async function resolveEdit(approval: ActionApproval): Promise<void> {
           <div class="action-section-head">
             <div>
               <p class="eyebrow">HUMAN APPROVAL</p>
-              <h3>Decision required</h3>
+              <h3>等待人工审批</h3>
             </div>
             <span>{{ action.pendingApprovals.length }} pending</span>
           </div>
@@ -301,7 +301,7 @@ async function resolveEdit(approval: ActionApproval): Promise<void> {
           <div class="action-section-head">
             <div>
               <p class="eyebrow">TOOL LEDGER</p>
-              <h3>Calls, policy and results</h3>
+              <h3>工具调用与执行结果</h3>
             </div>
             <span>{{ action.detail?.tool_calls.length ?? 0 }} calls</span>
           </div>
@@ -335,7 +335,7 @@ async function resolveEdit(approval: ActionApproval): Promise<void> {
           <div class="action-section-head">
             <div>
               <p class="eyebrow">REGISTERED TOOLS</p>
-              <h3>Execution allow-list</h3>
+              <h3>可用工具</h3>
             </div>
             <span>{{ action.tools.length }} tools</span>
           </div>

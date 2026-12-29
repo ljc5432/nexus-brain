@@ -62,39 +62,38 @@ function labelType(value: MemoryType): string {
   <section class="memory-panel panel-card">
     <header class="panel-header memory-header">
       <div>
-        <p class="eyebrow">S7 · ADAPTIVE MEMORY</p>
-        <h2>Memory</h2>
+        <p class="eyebrow">工作区记忆</p>
+        <h2>让经验沉淀下来</h2>
         <p class="muted">
-          {{ workspaceName ?? "No Workspace selected" }} · rolling thread summary every
-          {{ memory.rollupTurnInterval }} completed turns
+          {{ workspaceName ?? "未选择工作区" }} · 每完成 {{ memory.rollupTurnInterval }} 轮对话整理一次摘要
         </p>
       </div>
       <button type="button" class="secondary" :disabled="memory.loading || !hasWorkspace" @click="memory.refresh">
-        Refresh
+        刷新
       </button>
     </header>
 
     <div v-if="!hasWorkspace" class="empty-state">
-      Select a Workspace before reviewing memory.
+      请先选择工作区，再查看记忆。
     </div>
 
     <template v-else>
       <div class="memory-safety-note">
-        <strong>Memory safety boundary</strong>
-        <span>Suggestions are inert until you confirm them. Memory is personal context, never Workspace evidence or a citation source.</span>
+        <strong>记忆的使用边界</strong>
+        <span>建议需经你确认后才会生效。记忆用于补充个人上下文，不作为工作区证据或引用来源。</span>
       </div>
 
       <section class="memory-section">
         <div class="memory-section-title">
           <div>
-            <h3>Pending suggestions</h3>
-            <p class="muted">Generated only during the five-turn rollup. Confirm, edit, or reject.</p>
+            <h3>待确认的记忆建议</h3>
+            <p class="muted">对话整理时生成建议，你可以确认、编辑或拒绝。</p>
           </div>
           <span class="count-pill">{{ memory.pendingCandidates.length }}</span>
         </div>
 
         <div v-if="memory.pendingCandidates.length === 0" class="empty-state compact">
-          No pending memory suggestions.
+          暂无待确认的记忆建议。
         </div>
 
         <article v-for="candidate in memory.pendingCandidates" :key="candidate.id" class="memory-card pending">
@@ -138,14 +137,14 @@ function labelType(value: MemoryType): string {
       <section class="memory-section">
         <div class="memory-section-title">
           <div>
-            <h3>Confirmed memory</h3>
-            <p class="muted">Only these active records can be injected into future prompts.</p>
+            <h3>已确认的记忆</h3>
+            <p class="muted">只有已确认的有效记忆可以用于后续对话。</p>
           </div>
           <span class="count-pill">{{ memory.memories.length }}</span>
         </div>
 
         <div v-if="memory.memories.length === 0" class="empty-state compact">
-          No confirmed memory yet.
+          暂无已确认的记忆。
         </div>
 
         <template v-for="group in memoryGroups" :key="group.type">
@@ -199,13 +198,13 @@ function labelType(value: MemoryType): string {
       <section class="memory-section">
         <div class="memory-section-title">
           <div>
-            <h3>Recent thread summaries</h3>
-            <p class="muted">Conversation-scoped compression. These are not long-term memory.</p>
+            <h3>最近会话摘要</h3>
+            <p class="muted">摘要仅针对当前会话，不作为长期记忆。</p>
           </div>
           <span class="count-pill">{{ memory.summaries.length }}</span>
         </div>
         <div v-if="memory.summaries.length === 0" class="empty-state compact">
-          A summary appears after the first five completed turns.
+          完成前 5 轮对话后显示摘要。
         </div>
         <details v-for="summary in memory.summaries" :key="summary.id" class="summary-card">
           <summary>

@@ -241,18 +241,18 @@ function openCitation(label: string): void {
     <aside class="research-sidebar">
       <div class="research-sidebar-head">
         <div>
-          <p class="eyebrow">S8 · RESEARCHGRAPH</p>
+          <p class="eyebrow">深度研究</p>
           <strong>{{ workspaceName ?? "No workspace" }}</strong>
         </div>
         <button type="button" class="secondary small" :disabled="research.loading" @click="research.refresh">
-          Refresh
+          刷新
         </button>
       </div>
 
       <div class="research-run-list">
-        <p v-if="research.loading" class="muted">Loading Research runs…</p>
+        <p v-if="research.loading" class="muted">正在加载研究记录…</p>
         <p v-else-if="research.runs.length === 0" class="empty-copy">
-          Start a durable multi-step Workspace research run.
+          围绕工作区资料，开始一次可追踪的多步骤研究。
         </p>
         <button
           v-for="run in research.runs"
@@ -276,8 +276,8 @@ function openCitation(label: string): void {
       <header class="research-main-head">
         <div>
           <p class="eyebrow">RESEARCH MODE</p>
-          <h2>Workspace evidence → claims → validated report</h2>
-          <p class="muted">Durable ResearchGraph with canonical Workspace evidence only.</p>
+          <h2>从问题出发，让研究结论关联到证据</h2>
+          <p class="muted">围绕工作区证据展开研究，保留执行步骤与报告依据。</p>
         </div>
       </header>
 
@@ -286,18 +286,18 @@ function openCitation(label: string): void {
           v-model="draft"
           rows="3"
           :disabled="!hasWorkspace || research.creating"
-          placeholder="Ask a complex question that needs multi-step Workspace research…"
+          placeholder="提出一个需要多步骤研究的问题…"
         />
         <div class="research-composer-foot">
-          <span v-if="!hasWorkspace" class="muted">Select a Workspace first.</span>
+          <span v-if="!hasWorkspace" class="muted">请先选择工作区。</span>
           <span v-else-if="!defaultResearchModel" class="research-warning">
-            The default generation model must support structured output.
+            默认生成模型需要支持结构化输出。
           </span>
           <span v-else class="muted">
             Model · {{ defaultResearchModel.display_name ?? defaultResearchModel.model_key }}
           </span>
           <button type="submit" :disabled="!canCreate">
-            {{ research.creating ? "Starting…" : "Start Research" }}
+            {{ research.creating ? "正在创建…" : "开始研究" }}
           </button>
         </div>
       </form>
@@ -305,7 +305,7 @@ function openCitation(label: string): void {
       <p v-if="research.error" class="error research-error">{{ research.error }}</p>
 
       <div v-if="!research.activeRun" class="research-empty">
-        No Research run selected.
+        尚未选择研究记录。
       </div>
 
       <div v-else class="research-detail">
@@ -374,7 +374,7 @@ function openCitation(label: string): void {
           <div class="research-section-head">
             <div>
               <p class="eyebrow">SCOPE</p>
-              <h3>Problem framing</h3>
+              <h3>研究范围</h3>
             </div>
             <span>{{ research.activeRun.planning_completed_at ? "planning ready" : "pending" }}</span>
           </div>
@@ -398,7 +398,7 @@ function openCitation(label: string): void {
           <div class="research-section-head">
             <div>
               <p class="eyebrow">DECOMPOSITION + RETRIEVAL</p>
-              <h3>Sub-questions</h3>
+              <h3>研究子问题</h3>
             </div>
             <span>{{ research.detail?.sub_questions.length ?? 0 }} tasks</span>
           </div>
@@ -460,14 +460,14 @@ function openCitation(label: string): void {
               </details>
             </article>
           </div>
-          <p v-else class="muted">Sub-questions will appear after decomposition.</p>
+          <p v-else class="muted">研究子问题 will appear after decomposition.</p>
         </section>
 
         <section class="research-section">
           <div class="research-section-head">
             <div>
               <p class="eyebrow">CANONICAL EVIDENCE</p>
-              <h3>Evidence Ledger</h3>
+              <h3>证据清单</h3>
             </div>
             <span>{{ research.detail?.evidence.length ?? 0 }} canonical items</span>
           </div>
@@ -493,7 +493,7 @@ function openCitation(label: string): void {
           <div class="research-section-head">
             <div>
               <p class="eyebrow">CLAIM LEDGER</p>
-              <h3>Claims and evidence relations</h3>
+              <h3>结论与证据关系</h3>
             </div>
             <span>{{ research.detail?.claims.length ?? 0 }} claims</span>
           </div>
@@ -520,14 +520,14 @@ function openCitation(label: string): void {
               </div>
             </article>
           </div>
-          <p v-else class="muted">Claims will appear after the Evidence Ledger step.</p>
+          <p v-else class="muted">Claims will appear after the 证据清单 step.</p>
         </section>
 
         <section class="research-section research-report-section">
           <div class="research-section-head">
             <div>
               <p class="eyebrow">FINAL REPORT</p>
-              <h3>Validated Research Report</h3>
+              <h3>研究报告</h3>
             </div>
             <span
               v-if="citationValidation"

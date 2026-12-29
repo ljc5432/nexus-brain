@@ -1,152 +1,135 @@
-# Nexus-Brain 2.0
+<div align="center">
 
-Local-first AI Knowledge & Action Agent Workspace.
+# Nexus Brain
 
-S0 established the engineering baseline, S1 established the Tauri-managed desktop runtime, S2
-added persistent Workspace/SQLite state, and S3 adds the shared **Model Gateway** used by later
-Chat, Research, Agent, ingestion and evaluation features.
+**让项目资料成为有据可查的答案，再连接到可追踪的行动。**
 
-## Current phase: S3 Model Gateway
+本地优先的 AI 知识与行动工作台 · Windows 桌面应用
 
-The normal entry point remains the desktop app:
+[![CI](https://github.com/ljc5432/nexus-brain/actions/workflows/ci.yml/badge.svg)](https://github.com/ljc5432/nexus-brain/actions/workflows/ci.yml)
+![Tauri 2](https://img.shields.io/badge/Tauri-2-24a8af)
+![Vue 3](https://img.shields.io/badge/Vue-3-42b883)
+![Python 3.12](https://img.shields.io/badge/Python-3.12-3776ab)
 
-```text
-Nexus Brain (Tauri)
-├─ FastAPI API
-│  ├─ SQLite / Alembic
-│  │  ├─ workspaces / app_state
-│  │  └─ model_providers / model_profiles / model_settings
-│  └─ Model Gateway
-│     ├─ OpenAI Responses adapter
-│     ├─ OpenAI-compatible Chat Completions adapter
-│     ├─ Embeddings adapter
-│     └─ timeout / retry / normalized errors
-├─ Local Worker
-└─ Qdrant
+[界面预览](#界面预览) · [工程能力](#工程能力) · [快速开始](#快速开始) · [演示资料](demo/aurora/README.md) · [托管与打包](docs/GITHUB_DEPLOYMENT.md)
+
+</div>
+
+## 为什么做这个项目
+
+项目资料往往散落在 Markdown、PDF、Word 和表格中。找到一段相关文字之后，还需要核对来源、连接上下文，并把结论转成后续任务。
+
+Nexus Brain 将文档解析、混合检索、带引用的问答、研究与受控行动放进同一个工作区。SQLite 保存业务状态，Qdrant 保存向量索引，桌面端统一管理本机服务的生命周期。
+
+## 界面预览
+
+浅色工作台以侧边导航组织知识、问答、研究、行动与管理页面。概览和文档统计均读取实际工作区数据。
+
+![工作区概览](docs/images/overview.png)
+
+| 整理项目资料 | 回到答案依据 |
+| --- | --- |
+| ![知识库](docs/images/knowledge.png) | ![引用回看](docs/images/citation.png) |
+| 搜索、状态筛选、排序与解析状态 | 从回答中的引用打开文档片段 |
+
+![基于资料的问答](docs/images/assistant.png)
+
+> 截图来自实际运行的桌面应用，使用仓库内 **Aurora 虚构资料**。文档解析、512 维 BGE 向量与检索链路实际运行；回答使用明确标注的**本地摘录适配器，未调用生成模型**。截图用于展示流程和交互，不代表大模型回答质量或生产环境效果。[复现条件与验收记录](docs/SHOWCASE.md)
+
+## 工程能力
+
+| 环节 | 实现 | 对应源码 |
+| --- | --- | --- |
+| 多格式知识导入 | TXT / MD / PDF / DOCX / XLSX → Document IR → 分块；持久任务、失败重试、质量信息 | [knowledge](packages/core/src/nexus_core/knowledge) |
+| 混合检索 | Dense + SQLite FTS5，RRF 融合，通道分数归一化后确定性重排 | [retrieval](packages/core/src/nexus_core/retrieval) |
+| 连续问答 | 会话持久化、上下文改写、流式回答、引用与片段回看 | [assistant](packages/core/src/nexus_core/assistant) |
+| 深度研究 | LangGraph 编排、研究子问题、证据及结论清单、报告校验与检查点 | [research_graph](packages/agent_runtime/src/nexus_agent_runtime/research_graph) |
+| 受控行动 | 计划 → 策略判断 → 人工审批 → 执行 → 验证；工具允许清单、幂等与执行记录 | [action](packages/core/src/nexus_core/action) |
+| 记忆与评估 | 人工确认记忆建议；版本化评估、Recall / NDCG / MRR、引用与可靠性检查、发布门禁 | [memory](packages/core/src/nexus_core/memory) · [evaluation](packages/core/src/nexus_core/evaluation) |
+| 桌面运行时 | Tauri 管理 API / Worker / Qdrant，Rust 桥接本机请求与流式输出 | [desktop](apps/desktop/src-tauri/src) |
+
+这些模块均有实现；真实模型效果、研究报告质量和行动可用性仍取决于配置、数据及相应验收。当前演示没有用摘录适配器模拟研究或行动成功。
+
+## 架构
+
+```mermaid
+flowchart TB
+  UI[Vue 3 / TypeScript 工作台] --> Bridge[Tauri 2 / Rust 桥接]
+  Bridge --> API[FastAPI 本机 API]
+  Bridge -. 生命周期管理 .-> Worker[Python Worker]
+  Bridge -. 生命周期管理 .-> Qdrant[(Qdrant)]
+  API --> SQLite[(SQLite WAL / Alembic)]
+  Worker --> IR[解析 / Document IR / 分块]
+  IR --> Gateway[Model Gateway]
+  IR --> Qdrant
+  API --> Retrieval[Dense + FTS5 / RRF / 重排]
+  Retrieval --> SQLite
+  Retrieval --> Qdrant
+  API --> Graph[Assistant / Research / Action]
+  Graph --> Gateway
+  Graph --> Policy[策略 / 审批 / 执行 / 验证]
+  Gateway --> Models[按配置连接的本地或远程模型]
 ```
 
-Provider configuration is ordinary business state and is stored in SQLite. Provider API keys are
-**not** SQLite fields: the production backend stores them through the operating-system credential
-store. Vue receives only `has_credential`, never the secret value.
+**数据与凭据：**文档和业务状态默认在本机。模型 API Key 由操作系统凭据库保存，不作为 SQLite 字段，也不返回给 Vue；Rust 注入临时运行令牌。使用远程模型时，问题及相关文档片段会发送至所配置的提供方，本地优先并不等于全程离线。
 
-## S3 boundary
+## 快速开始
 
-S3 implements:
+当前源码版本为 `1.0.0-rc.4`。以下为 Windows 源码开发入口，完整打包流程见 [packaging](packaging/README.md)。
 
-- provider configuration and enable/disable state;
-- OS-backed credential storage abstraction;
-- model registry with capability metadata;
-- default generation / embedding model bindings;
-- OpenAI Responses generation;
-- generic OpenAI-compatible Chat Completions generation;
-- embeddings;
-- normalized streaming from provider SSE → FastAPI NDJSON → Rust Tauri Channel → Vue;
-- timeout/retry policy and stable model error codes;
-- provider connectivity test;
-- desktop Model Settings / gateway smoke-test UI;
-- runtime-token protection for `/api/v1/*` when Tauri manages the API.
+### 1. 准备环境
 
-S3 intentionally does **not** implement conversations, RAG, document ingestion, tool execution,
-memory or durable jobs. Those remain owned by later phases.
+- Python 3.12、Node.js 24 / Corepack、项目锁定的 pnpm 10.32.0。
+- Rust stable MSVC、Visual Studio C++ Build Tools、WebView2。
+- Qdrant 1.19.0 开发运行时。
 
-## Development prerequisites
-
-- Python 3.12 project virtual environment: `.venv`
-- Node.js + Corepack; project-pinned pnpm
-- Rust stable MSVC + Visual Studio C++ Build Tools
-- Qdrant 1.19.0 development runtime from S1
-
-Python packages are always installed into the project `.venv`, never system Python.
-
-## Apply S3 dependencies
-
-After extracting the S3 incremental patch over the clean G2 checkpoint:
+在仓库根目录执行：
 
 ```powershell
-cd nexus-brain
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements\dev.txt
-python -m pip check
-corepack pnpm install
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements\dev.txt
+corepack prepare pnpm@10.32.0 --activate
+corepack pnpm install --frozen-lockfile
+.\scripts\bootstrap-runtime.ps1
+New-Item -ItemType Directory -Force build/s11/runtime | Out-Null
 ```
 
-`keyring` is now a runtime dependency because model credentials are stored through the host OS
-credential backend. Do not add model API keys to `.env`.
+首次安装会下载依赖与 Qdrant；部分文档解析器还需要提前准备模型缓存。请先确认网络或离线缓存条件。
 
-## Automated G3 checks
-
-```powershell
-.\scripts\check.ps1
-```
-
-The Python test suite now covers provider/model persistence, credential isolation, URL validation,
-capability routing, OpenAI and OpenAI-compatible response normalization, embeddings, retries,
-authentication failures, normalized streaming, provider-disable behavior and desktop runtime-token
-protection.
-
-## Main launch command
+### 2. 启动与配置
 
 ```powershell
 corepack pnpm --dir apps/desktop run dev
 ```
 
-Do not normally start API, Worker and Qdrant in separate terminals; S1 made Tauri the runtime owner.
+1. 创建工作区，在「模型设置」添加服务商与模型，按模型实际能力设置默认生成模型和向量模型。
+2. 需要 API Key 时仅在应用内录入，不写入源码或 `.env`。
+3. 在「知识库」依次导入 [Aurora 六份演示资料](demo/aurora/README.md)，等待状态变为「已就绪」。
+4. 在「智能问答」提问，点击引用检查原始片段。
 
-## S3 manual gateway flow
+仓库不附带真实模型凭据、模型权重或用户知识库。截图使用的本机摘录适配器属于独立验收环境，普通启动不会自动创建该演示服务或预置模型。
 
-1. Launch the desktop with the main command above.
-2. Confirm API / Worker / Qdrant are READY and the S2 Workspace state is still present.
-3. Open **Models** and add an OpenAI or OpenAI-compatible provider.
-4. For a remote provider, use HTTPS. Plain HTTP is accepted only for loopback local servers.
-5. If the provider needs a key, enter it and save it. The UI must show only stored/not-stored state.
-6. Run **Test connection**.
-7. Register a model and declare only capabilities it actually supports.
-8. Bind a default generation model (and embedding model when available).
-9. Run both **Generate** and **Stream** smoke tests.
-10. Close the app, confirm child PIDs exit, relaunch, and confirm provider/model/default settings persist.
-11. Confirm the API key is not present in SQLite, logs, `runtime.json`, `.env`, API responses or Git.
-
-A live provider smoke test requires credentials supplied by the developer/user; no provider secret is
-bundled in the repository or test fixtures.
-
-## Useful S3 API endpoints
-
-```text
-GET    /api/v1/model-providers
-POST   /api/v1/model-providers
-GET    /api/v1/model-providers/{provider_id}
-PATCH  /api/v1/model-providers/{provider_id}
-PUT    /api/v1/model-providers/{provider_id}/credential
-DELETE /api/v1/model-providers/{provider_id}/credential
-POST   /api/v1/model-providers/{provider_id}/test
-
-GET    /api/v1/models
-POST   /api/v1/models
-PATCH  /api/v1/models/{model_id}
-GET    /api/v1/model-settings
-PUT    /api/v1/model-settings
-
-POST   /api/v1/model-gateway/generate
-POST   /api/v1/model-gateway/embeddings
-POST   /api/v1/model-gateway/stream
-```
-
-When the API is Tauri-managed, `/api/v1/*` requires the ephemeral desktop runtime token. The Rust
-bridge injects it; Vue never receives it. API-only developer mode can run without this token.
-
-## Optional API-only debugging
+### 3. 验证
 
 ```powershell
-.\scripts\dev-api.ps1 -Port 8000
+.\scripts\check.ps1
 ```
 
-## Phase boundaries
+统一检查包含 Python 依赖、Ruff、mypy、pytest、仓库与密钥检查、Web 类型检查和构建、Rust 检查与测试。当前 CI 由上方徽章链接查看；界面改版的实际验收范围见 [SHOWCASE](docs/SHOWCASE.md)。
 
-- S2: persistent SQLite + Workspace isolation — PASS.
-- S3: secure provider/model gateway + streaming — current phase.
-- S4: ingestion + durable jobs + Qdrant indexing.
-- S5: QueryGraph / Hybrid RAG.
+## 边界与后续方向
 
-## GitHub 托管与部署
+- Research / Action 需要支持相应结构化输出的真实模型，并遵循人工审批和阶段验收要求。
+- 检索结果受文档质量、分块与向量模型影响；确定性重排不是独立训练的交叉编码模型。
+- 当前以 Windows 为主要验证平台；安装包分发还需代码签名和干净机器验证。
+- GitHub Pages 不能直接运行完整系统。此仓库用于源码托管与 CI，安装包、服务部署需另外执行。
+- [KNOWN_LIMITATIONS](docs/KNOWN_LIMITATIONS.md) 记录的是历史 RC1 验收边界，不能作为当前 RC4 的效果指标。
 
-请见 [GitHub 托管与部署说明](docs/GITHUB_DEPLOYMENT.md)。
+## 文档导航
+
+- [演示资料与推荐问题](demo/aurora/README.md)
+- [界面展示与验收记录](docs/SHOWCASE.md)
+- [GitHub 托管、打包与隐私](docs/GITHUB_DEPLOYMENT.md)
+- [Windows 打包流程](packaging/README.md)
+- [RC 验收说明](docs/S11_RC_ACCEPTANCE.md)
+- [研究验收](docs/S8_BATCH7_ACCEPTANCE.md) · [行动验收](docs/S9_G9_ACCEPTANCE.md) · [评估验收](docs/S10_FINAL_G10_ACCEPTANCE.md)

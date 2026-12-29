@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 
+import AppIcon from "./AppIcon.vue";
 import type { Citation } from "../types/assistant";
 import type { DocumentInspector as DocumentInspectorData } from "../types/knowledge";
 import { useAssistantStore } from "../stores/assistant";
@@ -54,7 +55,7 @@ async function send(): Promise<void> {
 }
 
 function keydown(event: KeyboardEvent): void {
-  if (event.key === "Enter" && !event.shiftKey) {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
     void send();
   }
@@ -81,8 +82,8 @@ async function openCitation(citation: Citation): Promise<void> {
     <aside class="assistant-sidebar">
       <div class="assistant-sidebar-head">
         <div>
-          <p class="eyebrow">WORKSPACE ASSISTANT</p>
-          <strong>{{ workspaceName ?? "No workspace" }}</strong>
+          <p class="eyebrow">最近会话</p>
+          <strong>{{ workspaceName ?? "未选择工作区" }}</strong>
         </div>
         <button
           type="button"
@@ -90,14 +91,14 @@ async function openCitation(citation: Citation): Promise<void> {
           :disabled="!hasWorkspace || assistant.streaming"
           @click="assistant.createConversation()"
         >
-          New
+          新建
         </button>
       </div>
 
       <div class="assistant-conversations">
-        <p v-if="assistant.loading" class="muted">Loading conversations…</p>
+        <p v-if="assistant.loading" class="muted">正在加载会话…</p>
         <p v-else-if="assistant.conversations.length === 0" class="empty-copy">
-          Start a conversation grounded in the current Workspace.
+          从一个问题开始，让答案连接到你的资料。
         </p>
         <article
           v-for="conversation in assistant.conversations"
@@ -118,8 +119,8 @@ async function openCitation(citation: Citation): Promise<void> {
             type="button"
             class="secondary small assistant-conversation-delete"
             :disabled="assistant.streaming"
-            aria-label="Archive conversation"
-            title="Archive conversation"
+            aria-label="归档会话"
+            title="归档会话"
             @click="assistant.archiveConversation(conversation.id)"
           >
             ×
@@ -131,13 +132,14 @@ async function openCitation(citation: Citation): Promise<void> {
     <div class="assistant-main">
       <header class="assistant-main-head">
         <div>
-          <h2>{{ assistant.activeConversation?.title ?? "New Workspace conversation" }}</h2>
+          <h2>{{ assistant.activeConversation?.title ?? "新的问答" }}</h2>
           <p class="muted">
-            Hybrid retrieval → context assembly → generation → validated citations.
+            检索项目资料，回答附带可回看的来源。
           </p>
         </div>
 
-        <div class="assistant-mode" role="group" aria-label="Assistant knowledge mode">
+        <button class="secondary small compact-new-chat" type="button" :disabled="!hasWorkspace || assistant.streaming" @click="assistant.createConversation()">新建会话</button>
+        <div class="assistant-mode" role="group" aria-label="问答知识模式">
           <button
             type="button"
             class="secondary small"
@@ -145,7 +147,7 @@ async function openCitation(citation: Citation): Promise<void> {
             :disabled="assistant.streaming"
             @click="assistant.mode = 'knowledge_only'"
           >
-            Knowledge Only
+            仅知识库
           </button>
           <button
             type="button"
@@ -154,26 +156,27 @@ async function openCitation(citation: Citation): Promise<void> {
             :disabled="assistant.streaming"
             @click="assistant.mode = 'knowledge_plus_model'"
           >
-            Knowledge + Model
+            知识库 + 模型
           </button>
         </div>
       </header>
 
       <div v-if="!hasWorkspace" class="assistant-empty">
-        Select a Workspace before starting a conversation.
+        请先选择或创建一个工作区。
       </div>
       <div v-else-if="!hasGenerationModel" class="assistant-empty">
-        Configure a default generation model in Models before using Workspace Assistant.
+        请在模型设置中配置默认生成模型，再开始问答。
       </div>
 
       <div v-else class="assistant-messages">
         <div v-if="assistant.messages.length === 0" class="assistant-welcome">
-          <p class="eyebrow">GROUNDED CHAT</p>
-          <h3>Ask about the documents in this Workspace.</h3>
+          <span class="assistant-welcome-mark"><AppIcon name="model" :size="27" /></span>
+          <p class="eyebrow">ASK WITH CONTEXT</p>
+          <h3>让每个问题，都有据可循。</h3>
           <p>
-            Knowledge Only refuses unsupported answers. Knowledge + Model clearly separates
-            Workspace evidence from model background knowledge.
+            仅知识库模式基于资料回答；知识库 + 模型模式会区分文档依据与模型补充。
           </p>
+          <div class="prompt-suggestions"><button v-for="prompt in ['这个项目的目标和范围是什么？', '文档提到了哪些技术方案？', '有哪些需要进一步确认的事项？']" :key="prompt" type="button" @click="draft = prompt">{{ prompt }}<AppIcon name="arrow" :size="14" /></button></div>
         </div>
 
         <article
@@ -183,9 +186,9 @@ async function openCitation(citation: Citation): Promise<void> {
           :class="message.role"
         >
           <div class="assistant-message-meta">
-            <strong>{{ message.role === "user" ? "You" : "Nexus-Brain" }}</strong>
-            <span v-if="message.role === 'assistant'">{{ message.mode.replaceAll("_", " ") }}</span>
-            <span v-if="message.status === 'pending'">streaming…</span>
+            <strong>{{ message.role === "user" ? "你" : "Nexus Brain" }}</strong>
+            <span v-if="message.role === 'assistant'">{{ message.mode === "knowledge_only" ? "仅知识库" : "知识库 + 模型" }}</span>
+            <span v-if="message.status === 'pending'">正在生成…</span>
             <span v-else-if="message.status === 'failed'" class="assistant-failed">
               {{ message.error_code ?? "failed" }}
             </span>
@@ -205,7 +208,7 @@ async function openCitation(citation: Citation): Promise<void> {
               [{{ citation.label }}]
               {{ citation.document_title }}
               <span v-if="citation.page">· p.{{ citation.page }}</span>
-              <span>· chunk {{ citation.chunk_index }}</span>
+              <span>· 片段 {{ citation.chunk_index }}</span>
             </button>
           </div>
         </article>
@@ -216,15 +219,15 @@ async function openCitation(citation: Citation): Promise<void> {
         <span :class="{ weak: !assistant.retrieval.has_workspace_evidence }">
           {{
             assistant.retrieval.has_workspace_evidence
-              ? "Workspace evidence found"
-              : "No reliable Workspace evidence"
+              ? "已找到工作区依据"
+              : "未找到可靠的工作区依据"
           }}
         </span>
-        <span>Dense {{ assistant.retrieval.dense_candidates }}</span>
+        <span>向量 {{ assistant.retrieval.dense_candidates }}</span>
         <span>FTS5 {{ assistant.retrieval.lexical_candidates }}</span>
-        <span>Fused {{ assistant.retrieval.fused_candidates }}</span>
+        <span>融合 {{ assistant.retrieval.fused_candidates }}</span>
         <span>{{ assistant.retrieval.total_ms }} ms</span>
-        <span v-if="assistant.retrieval.query_understanding.used_history">follow-up rewritten</span>
+        <span v-if="assistant.retrieval.query_understanding.used_history">已结合上下文改写</span>
       </div>
 
       <p v-if="assistant.error" class="error assistant-error">{{ assistant.error }}</p>
@@ -234,13 +237,13 @@ async function openCitation(citation: Citation): Promise<void> {
           v-model="draft"
           rows="3"
           :disabled="!hasWorkspace || !hasGenerationModel || assistant.streaming"
-          placeholder="Ask a question about this Workspace…"
+          placeholder="向你的知识库提问…"
           @keydown="keydown"
         />
         <div class="assistant-composer-actions">
-          <small class="muted">Enter to send · Shift+Enter for a new line</small>
+          <small class="muted">Enter 发送 · Shift + Enter 换行</small>
           <button type="submit" :disabled="!canSend">
-            {{ assistant.streaming ? "Working…" : "Send" }}
+            {{ assistant.streaming ? "正在回答…" : "发送" }}
           </button>
         </div>
       </form>

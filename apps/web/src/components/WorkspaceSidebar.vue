@@ -32,20 +32,20 @@ function submit(): void {
   <aside class="workspace-sidebar">
     <div class="sidebar-head">
       <div>
-        <p class="eyebrow">WORKSPACES</p>
-        <strong>Local contexts</strong>
+        <p class="eyebrow">工作区</p>
+        <strong>项目空间</strong>
       </div>
-      <button class="icon-button" type="button" :disabled="disabled" @click="showCreate = !showCreate">
+      <button aria-label="新建工作区" class="icon-button" type="button" :disabled="disabled" @click="showCreate = !showCreate">
         +
       </button>
     </div>
 
     <form v-if="showCreate" class="create-form" @submit.prevent="submit">
-      <input v-model="name" maxlength="80" placeholder="Workspace name" autofocus />
-      <textarea v-model="description" maxlength="500" rows="2" placeholder="Optional description" />
+      <input aria-label="新工作区名称" v-model="name" maxlength="80" placeholder="工作区名称" autofocus />
+      <textarea aria-label="工作区描述" v-model="description" maxlength="500" rows="2" placeholder="添加简短描述（可选）" />
       <div class="form-actions">
-        <button type="button" class="secondary small" @click="showCreate = false">Cancel</button>
-        <button type="submit" class="small" :disabled="!name.trim() || disabled">Create</button>
+        <button type="button" class="secondary small" @click="showCreate = false">取消</button>
+        <button type="submit" class="small" :disabled="!name.trim() || disabled">创建</button>
       </div>
     </form>
 
@@ -60,9 +60,9 @@ function submit(): void {
         @click="emit('select', workspace.id)"
       >
         <span>{{ workspace.name }}</span>
-        <small>{{ workspace.description || "No description" }}</small>
+        <small>{{ workspace.description || "暂无描述" }}</small>
       </button>
     </div>
-    <p v-else class="empty-copy">Create your first workspace to establish the product context.</p>
+    <p v-else class="empty-copy">创建一个工作区，开始整理项目资料。</p>
   </aside>
 </template>
