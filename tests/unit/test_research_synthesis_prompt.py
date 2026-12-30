@@ -25,3 +25,6 @@ def test_synthesis_prompt_keeps_claim_ledger_as_only_factual_input() -> None:
     assert "Reference claims only by exact claim_id values" in prompt
     assert "Every evidence-backed claim must appear in at least one finding" in prompt
     assert "Every insufficient-evidence claim" in prompt
+    assert "finding or in conflicts_uncertainty_claim_ids" in prompt
+    assert "same claim may support more than one finding" in prompt
+    assert "use an empty findings list" in prompt

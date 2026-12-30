@@ -12,7 +12,7 @@ from dataclasses import dataclass
 PRODUCT_NAME = "Nexus Brain"
 PRODUCT_VERSION = "1.0.0-rc.4"
 RELEASE_CHANNEL = "rc"
-SCHEMA_HEAD = "20260830_0015"
+SCHEMA_HEAD = "20261227_0016"
 QDRANT_VERSION = "1.19.0"
 RETRIEVAL_CONTRACT = "retrieval-eval-v2"
 G10_DATASET_ID = "g10-release-candidate"

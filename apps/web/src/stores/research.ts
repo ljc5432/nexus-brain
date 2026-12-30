@@ -120,6 +120,7 @@ export const useResearchStore = defineStore("research", () => {
         conversation_id: conversationId,
         query: text,
         generation_model_id: generationModelId,
+        contract_version: 2,
       });
       runs.value = [run, ...runs.value.filter((item) => item.id !== run.id)];
       activeRunId.value = run.id;

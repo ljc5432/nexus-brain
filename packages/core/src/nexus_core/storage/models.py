@@ -571,6 +571,30 @@ class ResearchRunModel(Base):
         nullable=True,
     )
     scope_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    contract_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
+    evidence_revision: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    ledger_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    assessment_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    assessment_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    repair_round: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    supplemental_query_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    retrieval_query_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    quality_status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="not_assessed", server_default="not_assessed"
+    )
+    stop_reason: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    budget_state_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    allowed_document_ids_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     planning_completed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
@@ -650,6 +674,16 @@ class ResearchSubQuestionModel(Base):
     retrieval_query: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
     retrieval_trace_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    criterion_ids_json: Mapped[str] = mapped_column(
+        Text, nullable=False, default="[]", server_default="[]"
+    )
+    outcome_status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="pending", server_default="pending"
+    )
+    task_result_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    query_history_json: Mapped[str] = mapped_column(
+        Text, nullable=False, default="[]", server_default="[]"
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
@@ -795,6 +829,42 @@ class ResearchReportModel(Base):
     conclusion: Mapped[str] = mapped_column(Text, nullable=False)
     report_markdown: Mapped[str] = mapped_column(Text, nullable=False)
     citation_validation_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    evidence_revision: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    semantic_review_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ResearchArtifactVersionModel(Base):
+    """Immutable previous artifacts; current report keeps its legacy UNIQUE(run_id)."""
+
+    __tablename__ = "research_artifact_versions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    run_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("research_runs.id", ondelete="CASCADE"), nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    evidence_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ResearchModelCallAttemptModel(Base):
+    __tablename__ = "research_model_call_attempts"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    run_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("research_runs.id", ondelete="CASCADE"), nullable=False
+    )
+    operation: Mapped[str] = mapped_column(String(160), nullable=False)
+    model_id: Mapped[str] = mapped_column(String(160), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    reserved_cost_micros: Mapped[int] = mapped_column(Integer, nullable=False)
+    actual_cost_micros: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    request_id: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    usage_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 

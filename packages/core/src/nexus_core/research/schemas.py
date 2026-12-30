@@ -5,9 +5,13 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from nexus_core.research.budget import ResearchBudgetLimits
+
 MAX_RESEARCH_SUB_QUESTIONS = 8
 MAX_RESEARCH_CLAIMS = 10
 MAX_RESEARCH_FINDINGS = 8
+MAX_RESEARCH_FINDING_SYNTHESIS_CHARS = 3000
+MAX_RESEARCH_FINDING_CLAIMS = 6
 
 ResearchRunStatus = Literal[
     "pending",
@@ -32,9 +36,28 @@ class ResearchRunCreate(BaseModel):
     conversation_id: str = Field(min_length=1, max_length=36)
     query: str = Field(min_length=2, max_length=20_000)
     generation_model_id: str | None = Field(default=None, max_length=36)
+    contract_version: Literal[1, 2] = 1
+    document_ids: list[str] | None = Field(default=None, max_length=200)
+    budget: ResearchBudgetLimits | None = None
+
+    @model_validator(mode="after")
+    def require_bounded_contract(self) -> ResearchRunCreate:
+        if self.budget is not None and self.contract_version < 2:
+            raise ValueError("Research budget limits require contract_version=2")
+        return self
 
 
 class ResearchRunRead(BaseModel):
+    contract_version: int = 1
+    evidence_revision: int = 0
+    ledger_revision: int | None = None
+    assessment_json: str | None = None
+    repair_round: int = 0
+    retrieval_query_count: int = 0
+    supplemental_query_count: int = 0
+    quality_status: str = "not_assessed"
+    stop_reason: str | None = None
+    budget_state_json: str | None = None
     id: str
     workspace_id: str
     conversation_id: str
@@ -78,6 +101,16 @@ class ResearchScopeOutput(BaseModel):
     goal: str = Field(min_length=1, max_length=4000)
     constraints: list[str] = Field(default_factory=list, max_length=12)
     success_criteria: list[str] = Field(min_length=1, max_length=12)
+    given_facts: list[str] = Field(default_factory=list, max_length=12)
+    assumptions: list[str] = Field(default_factory=list, max_length=12)
+    unknowns: list[str] = Field(default_factory=list, max_length=12)
+
+    @property
+    def criteria(self) -> list[dict[str, str]]:
+        return [
+            {"criterion_id": f"C{index:02}", "required_deliverable": value}
+            for index, value in enumerate(self.success_criteria, start=1)
+        ]
 
 
 class ResearchSubQuestionDraft(BaseModel):
@@ -86,6 +119,8 @@ class ResearchSubQuestionDraft(BaseModel):
     question: str = Field(min_length=2, max_length=4000)
     purpose: str = Field(min_length=1, max_length=2000)
     retrieval_query: str = Field(min_length=2, max_length=2000)
+    criterion_ids: list[str] = Field(default_factory=list, max_length=12)
+    expected_output: str = Field(default="", max_length=2000)
 
 
 class ResearchDecompositionOutput(BaseModel):
@@ -111,6 +146,13 @@ class ResearchDecompositionOutput(BaseModel):
         return self
 
 
+class ResearchCalculationDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expression: str = Field(min_length=1, max_length=200)
+    expected_value: str = Field(min_length=1, max_length=100)
+    unit: str = Field(default="", max_length=100)
+
+
 class ResearchLedgerClaimDraft(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -118,6 +160,7 @@ class ResearchLedgerClaimDraft(BaseModel):
     classification: ResearchClaimClassification
     supporting_evidence_ids: list[str] = Field(default_factory=list, max_length=12)
     conflicting_evidence_ids: list[str] = Field(default_factory=list, max_length=12)
+    calculations: list[ResearchCalculationDraft] = Field(default_factory=list, max_length=8)
 
     @model_validator(mode="after")
     def validate_evidence_relations(self) -> ResearchLedgerClaimDraft:
@@ -154,8 +197,8 @@ class ResearchReportFindingDraft(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     title: str = Field(min_length=2, max_length=240)
-    synthesis: str = Field(min_length=2, max_length=3000)
-    claim_ids: list[str] = Field(min_length=1, max_length=6)
+    synthesis: str = Field(min_length=2, max_length=MAX_RESEARCH_FINDING_SYNTHESIS_CHARS)
+    claim_ids: list[str] = Field(min_length=1, max_length=MAX_RESEARCH_FINDING_CLAIMS)
 
     @model_validator(mode="after")
     def require_unique_claim_ids(self) -> ResearchReportFindingDraft:
@@ -172,7 +215,7 @@ class ResearchReportDraftOutput(BaseModel):
     executive_summary: str = Field(min_length=2, max_length=4000)
     executive_summary_claim_ids: list[str] = Field(min_length=1, max_length=MAX_RESEARCH_CLAIMS)
     findings: list[ResearchReportFindingDraft] = Field(
-        min_length=1,
+        min_length=0,
         max_length=MAX_RESEARCH_FINDINGS,
     )
     conflicts_uncertainty: str = Field(min_length=2, max_length=4000)
@@ -196,6 +239,10 @@ class ResearchReportDraftOutput(BaseModel):
 
 
 class ResearchSubQuestionRead(BaseModel):
+    criterion_ids_json: str = "[]"
+    outcome_status: str = "pending"
+    task_result_json: str | None = None
+    query_history_json: str = "[]"
     id: str
     run_id: str
     ordinal: int = Field(ge=1, le=MAX_RESEARCH_SUB_QUESTIONS)
@@ -260,6 +307,8 @@ class ResearchClaimRead(BaseModel):
 
 
 class ResearchReportRead(BaseModel):
+    evidence_revision: int = 0
+    semantic_review_json: str | None = None
     id: str
     run_id: str
     executive_summary: str
@@ -284,3 +333,41 @@ class ResearchRunDetailRead(BaseModel):
     evidence_links: list[ResearchEvidenceLinkRead] = Field(default_factory=list)
     claims: list[ResearchClaimRead] = Field(default_factory=list)
     report: ResearchReportRead | None = None
+
+
+class ResearchCriterionAssessment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    criterion_id: str
+    status: Literal["sufficient", "partial", "insufficient", "conflicted"]
+    claim_ids: list[str] = Field(default_factory=list, max_length=10)
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+class ResearchSupportAssessment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    claim_id: str
+    status: Literal["supported", "contradicted", "insufficient"]
+    evidence_id: str | None = None
+    supporting_quote: str = Field(default="", max_length=4000)
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+class ResearchGapQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sub_question_id: str
+    criterion_id: str
+    query: str = Field(min_length=2, max_length=2000)
+
+
+class ResearchAssessmentOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    criteria: list[ResearchCriterionAssessment] = Field(default_factory=list, max_length=12)
+    support_checks: list[ResearchSupportAssessment] = Field(default_factory=list, max_length=10)
+    gap_queries: list[ResearchGapQuery] = Field(default_factory=list, max_length=2)
+
+
+class ResearchReportReviewOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: Literal["supported", "unsupported", "uncertain"]
+    issues: list[str] = Field(default_factory=list, max_length=12)
+    revised_report: ResearchReportDraftOutput | None = None

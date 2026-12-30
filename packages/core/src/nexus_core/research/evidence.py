@@ -86,6 +86,17 @@ class ResearchEvidenceNormalizer:
         merged_count = 0
 
         for hit in hits:
+            allowed = (
+                None
+                if run.allowed_document_ids_json is None
+                else json.loads(run.allowed_document_ids_json)
+            )
+            if run.contract_version >= 2 and allowed is not None and hit.document_id not in allowed:
+                raise ApiError(
+                    code="RESEARCH_DOCUMENT_SCOPE_INVALID",
+                    message="Retrieved evidence crossed the selected research document scope.",
+                    status_code=409,
+                )
             if hit.workspace_id != run.workspace_id:
                 raise ApiError(
                     code="RESEARCH_WORKSPACE_ISOLATION_VIOLATION",

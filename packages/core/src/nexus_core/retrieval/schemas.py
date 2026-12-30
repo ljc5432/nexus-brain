@@ -10,6 +10,7 @@ RetrievalChannel = Literal["dense", "lexical", "hybrid"]
 class RetrievalRequest(BaseModel):
     workspace_id: str = Field(min_length=1, max_length=36)
     query: str = Field(min_length=2, max_length=4000)
+    document_ids: list[str] | None = Field(default=None, max_length=1000)
     top_k: int = Field(default=5, ge=1, le=20)
     dense_limit: int = Field(default=20, ge=1, le=100)
     lexical_limit: int = Field(default=20, ge=1, le=100)

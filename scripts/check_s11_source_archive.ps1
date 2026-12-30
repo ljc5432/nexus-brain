@@ -24,6 +24,7 @@ $Required = @(
     "apps/desktop/src-tauri/src/runtime/supervisor.rs",
     "packages/core/src/nexus_core/storage/migrations/env.py",
     "packages/core/src/nexus_core/storage/migrations/versions/20260830_0015_feedback_evaluation_loop.py",
+    "packages/core/src/nexus_core/storage/migrations/versions/20261227_0016_research_quality_loop.py",
     "scripts/bootstrap-runtime.ps1",
     "scripts/build_s11_python_runtime.ps1",
     "scripts/verify_s11_python_runtime.ps1",

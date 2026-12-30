@@ -11,6 +11,7 @@ import httpx
 
 from nexus_core.concurrency import CapacityError, ModelAdmission
 from nexus_core.model_gateway.errors import ModelGatewayError, error_for_status
+from nexus_core.model_gateway.request_guard import current_request_guard
 from nexus_core.model_gateway.schemas import (
     GenerationRead,
     ProviderType,
@@ -352,6 +353,8 @@ class ModelGateway:
         attempts = target.max_retries + 1
         last_error: ModelGatewayError | None = None
         for attempt in range(attempts):
+            guard = current_request_guard() if method == "POST" and json_body is not None else None
+            attempt_id = guard.reserve(target, path, json_body or {}) if guard is not None else None
             try:
                 response = await self.client.request(
                     method,
@@ -360,10 +363,14 @@ class ModelGateway:
                     json=json_body,
                     timeout=target.timeout_seconds,
                 )
+                if guard is not None and attempt_id is not None:
+                    guard.settle(attempt_id, response)
                 if response.is_success:
                     return response
                 error = error_for_status(response.status_code)
             except httpx.TimeoutException as exc:
+                if guard is not None and attempt_id is not None:
+                    guard.mark_unknown(attempt_id)
                 error = ModelGatewayError(
                     code="MODEL_TIMEOUT",
                     message="The model provider request timed out.",
@@ -371,12 +378,18 @@ class ModelGateway:
                 )
                 error.__cause__ = exc
             except httpx.RequestError as exc:
+                if guard is not None and attempt_id is not None:
+                    guard.mark_unknown(attempt_id)
                 error = ModelGatewayError(
                     code="MODEL_UNAVAILABLE",
                     message="The model provider could not be reached.",
                     retryable=True,
                 )
                 error.__cause__ = exc
+            except BaseException:
+                if guard is not None and attempt_id is not None:
+                    guard.mark_unknown(attempt_id)
+                raise
 
             last_error = error
             if not error.retryable or attempt >= attempts - 1:

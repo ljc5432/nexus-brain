@@ -15,6 +15,16 @@ export type ResearchClaimClassification =
 export type ResearchEvidenceRelation = "support" | "conflict";
 
 export interface ResearchRun {
+  contract_version?: number;
+  evidence_revision?: number;
+  ledger_revision?: number | null;
+  assessment_json?: string | null;
+  repair_round?: number;
+  retrieval_query_count?: number;
+  supplemental_query_count?: number;
+  quality_status?: string;
+  stop_reason?: string | null;
+  budget_state_json?: string | null;
   id: string;
   workspace_id: string;
   conversation_id: string;
@@ -55,6 +65,10 @@ export interface ResearchStep {
 }
 
 export interface ResearchSubQuestion {
+  criterion_ids_json?: string;
+  outcome_status?: string;
+  task_result_json?: string | null;
+  query_history_json?: string;
   id: string;
   run_id: string;
   ordinal: number;
@@ -111,6 +125,8 @@ export interface ResearchClaim {
 }
 
 export interface ResearchReport {
+  evidence_revision?: number;
+  semantic_review_json?: string | null;
   id: string;
   run_id: string;
   executive_summary: string;
@@ -137,6 +153,31 @@ export interface ResearchScope {
   goal: string;
   constraints: string[];
   success_criteria: string[];
+  given_facts?: string[];
+  assumptions?: string[];
+  unknowns?: string[];
+}
+
+export interface ResearchCriterionResult {
+  criterion_id: string;
+  status: string;
+  claim_ids?: string[];
+  reason: string;
+}
+
+export interface ResearchAssessment {
+  criteria?: ResearchCriterionResult[];
+  semantic_review_status?: string;
+}
+
+export interface ResearchBudgetSummary {
+  limits?: { max_requests?: number; max_input_tokens?: number; max_output_tokens?: number; max_cost_yuan?: string | number | null };
+  request_count?: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  cost_micros?: number;
+  unknown_requests?: number;
+  monetary_cost_known?: boolean;
 }
 
 export interface ResearchRetrievalRuntimeTrace {

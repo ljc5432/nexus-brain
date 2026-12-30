@@ -12,6 +12,7 @@ from nexus_core.errors import ApiError
 from nexus_core.knowledge.vector_index import VectorIndex
 from nexus_core.model_gateway import ModelGatewayRuntime
 from nexus_core.observability import record_event
+from nexus_core.research.assessment import ResearchAssessmentCoordinator
 from nexus_core.research.citations import ResearchCitationValidator
 from nexus_core.research.ledger import ResearchLedgerCoordinator
 from nexus_core.research.planning import ResearchPlanningCoordinator
@@ -32,6 +33,7 @@ _RETRIEVE_NEXT_NODE = "retrieve_next_subquestion"
 _EVIDENCE_BOUNDARY_NODE = "evidence_boundary"
 _LEDGER_NODE = "build_evidence_ledger"
 _LEDGER_BOUNDARY_NODE = "ledger_boundary"
+_ASSESSMENT_NODE = "assess_evidence"
 _SYNTHESIS_NODE = "synthesize_research_report"
 _SYNTHESIS_BOUNDARY_NODE = "synthesis_boundary"
 _CITATION_NODE = "validate_research_citations"
@@ -70,6 +72,9 @@ class ResearchGraphRuntime:
             model_runtime=model_runtime,
         )
         self.citations = ResearchCitationValidator(storage=storage)
+        self.assessment = ResearchAssessmentCoordinator(
+            storage=storage, model_runtime=model_runtime
+        )
         self._connection: aiosqlite.Connection | None = None
         self._checkpointer: AsyncSqliteSaver | None = None
         self._graph: Any | None = None
@@ -137,6 +142,7 @@ class ResearchGraphRuntime:
         builder.add_node(_RETRIEVE_NEXT_NODE, self._retrieve_next_node)
         builder.add_node(_EVIDENCE_BOUNDARY_NODE, self._evidence_boundary_node)
         builder.add_node(_LEDGER_NODE, self._ledger_node)
+        builder.add_node(_ASSESSMENT_NODE, self._assessment_node)
         builder.add_node(_LEDGER_BOUNDARY_NODE, self._ledger_boundary_node)
         builder.add_node(_SYNTHESIS_NODE, self._synthesis_node)
         builder.add_node(_SYNTHESIS_BOUNDARY_NODE, self._synthesis_boundary_node)
@@ -274,8 +280,15 @@ class ResearchGraphRuntime:
         result = await self.ledger.build(run_id)
         return Command(
             update=ResearchState(claim_ids=list(result.claim_ids)),
-            goto=_LEDGER_BOUNDARY_NODE,
+            goto=_ASSESSMENT_NODE,
         )
+
+    async def _assessment_node(self, state: ResearchState) -> ResearchState | Command[Any]:
+        run_id = self._run_id(state)
+        if not self._control_guard(run_id, node=_ASSESSMENT_NODE):
+            return Command(goto=END)
+        pending = await self.assessment.assess(run_id)
+        return Command(goto=_RETRIEVE_NEXT_NODE if pending else _LEDGER_BOUNDARY_NODE)
 
     async def _ledger_boundary_node(
         self,
@@ -526,16 +539,20 @@ class ResearchGraphRuntime:
             return run.report_requested
 
     def _scope_from_state(self, run_id: str, state: ResearchState) -> ResearchScopeOutput:
-        goal = state.get("goal")
-        success_criteria = state.get("success_criteria")
-        if goal and success_criteria:
-            return ResearchScopeOutput(
-                goal=goal,
-                constraints=list(state.get("constraints", [])),
-                success_criteria=list(success_criteria),
-            )
         with self.storage.session() as session:
             run = session.get(ResearchRunModel, run_id)
+            # V2 checkpoints intentionally keep only the small legacy projection. The
+            # persisted artifact also carries user facts, assumptions and unknowns.
+            if run is not None and run.contract_version >= 2 and run.scope_json is not None:
+                return ResearchScopeOutput.model_validate_json(run.scope_json)
+            goal = state.get("goal")
+            success_criteria = state.get("success_criteria")
+            if (run is None or run.contract_version < 2) and goal and success_criteria:
+                return ResearchScopeOutput(
+                    goal=goal,
+                    constraints=list(state.get("constraints", [])),
+                    success_criteria=list(success_criteria),
+                )
             if run is None or run.scope_json is None:
                 raise ApiError(
                     code="RESEARCH_SCOPE_MISSING",

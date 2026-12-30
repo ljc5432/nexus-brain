@@ -2,22 +2,39 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from typing import cast
 from uuid import uuid4
+
+from sqlalchemy import select, update
+from sqlalchemy.engine import CursorResult
 
 from nexus_core.errors import ApiError
 from nexus_core.knowledge.vector_index import VectorIndex
 from nexus_core.model_gateway import ModelGatewayRuntime
 from nexus_core.observability import record_event
+from nexus_core.research.budget import remaining_request_allowance
 from nexus_core.research.evidence import ResearchEvidenceNormalizer
 from nexus_core.research.repository import (
     ResearchEvidenceRepository,
     ResearchStepRepository,
     ResearchSubQuestionRepository,
 )
+from nexus_core.research.request_policy import retrieval_query_allowance
 from nexus_core.retrieval.schemas import RetrievalRequest
-from nexus_core.retrieval.service import ModelGatewayQueryEmbedder, RetrievalService
+from nexus_core.retrieval.service import (
+    ModelGatewayQueryEmbedder,
+    RetrievalService,
+    physical_embedding_request_bound,
+)
+from nexus_core.retrieval.strong import StrongRetrievalService
+from nexus_core.retrieval.strong_schemas import StrongRetrievalRequest
 from nexus_core.storage import StorageRuntime
-from nexus_core.storage.models import ResearchRunModel, ResearchStepModel, utc_now
+from nexus_core.storage.models import (
+    ResearchRunModel,
+    ResearchStepModel,
+    ResearchSubQuestionModel,
+    utc_now,
+)
 
 RETRIEVAL_TOP_K = 5
 
@@ -71,17 +88,92 @@ class ResearchRetrievalCoordinator:
         retrieval_query, workspace_id, step_id = self._begin_step(run_id, sub_question_id)
         try:
             with self.storage.session() as session:
-                response = await RetrievalService(
-                    session,
-                    embedder=ModelGatewayQueryEmbedder(session, self.model_runtime),
-                    vector_index=self.vector_index,
-                ).retrieve(
-                    RetrievalRequest(
-                        workspace_id=workspace_id,
-                        query=retrieval_query,
-                        top_k=RETRIEVAL_TOP_K,
+                run = session.get(ResearchRunModel, run_id)
+                question_for_policy = session.get(ResearchSubQuestionModel, sub_question_id)
+                strong_trace = None
+                if (
+                    run is not None
+                    and run.contract_version >= 2
+                    and question_for_policy is not None
+                ):
+                    task_result = json.loads(question_for_policy.task_result_json or "{}")
+                    supplemental = bool(task_result.get("pending_query"))
+                    pending = len(
+                        list(
+                            session.scalars(
+                                select(ResearchSubQuestionModel).where(
+                                    ResearchSubQuestionModel.run_id == run_id,
+                                    ResearchSubQuestionModel.status == "pending",
+                                )
+                            )
+                        )
                     )
-                )
+                    ceiling = 16 if supplemental else 14
+                    query_request_cost = (
+                        physical_embedding_request_bound(session, workspace_id)
+                        if self.vector_index is not None
+                        else 1
+                    )
+                    allowance = retrieval_query_allowance(
+                        remaining_requests=remaining_request_allowance(session, run),
+                        pending_tasks=pending,
+                        query_allowance=max(0, ceiling - run.retrieval_query_count - pending),
+                        supplemental=supplemental,
+                        query_request_cost=query_request_cost,
+                    )
+                    if allowance < 1:
+                        raise ApiError(
+                            code="RESEARCH_BUDGET_QUERY_EXHAUSTED",
+                            message="The research retrieval-query budget is exhausted.",
+                            status_code=409,
+                        )
+                    document_ids = (
+                        None
+                        if run.allowed_document_ids_json is None
+                        else json.loads(run.allowed_document_ids_json)
+                    )
+                    model_id = run.generation_model_id
+                    session.commit()
+
+                    async def before_query(query: str) -> None:
+                        self._reserve_query(
+                            run_id, sub_question_id, query, supplemental=supplemental
+                        )
+
+                    strong = await StrongRetrievalService(
+                        session,
+                        model_runtime=self.model_runtime,
+                        vector_index=self.vector_index,
+                        before_query=before_query,
+                    ).retrieve(
+                        StrongRetrievalRequest(
+                            workspace_id=workspace_id,
+                            query=retrieval_query,
+                            generation_model_id=model_id,
+                            document_ids=document_ids,
+                            # Decomposition already produced a focused retrieval query. Reuse
+                            # the task wording as a complementary query, without another LLM call.
+                            rewrite=False,
+                            queries=[] if supplemental else [question_for_policy.question[:4000]],
+                            max_queries=allowance,
+                            max_sources=12,
+                            max_context_chars=18000,
+                        )
+                    )
+                    response = strong.retrieval
+                    strong_trace = strong.trace
+                else:
+                    response = await RetrievalService(
+                        session,
+                        embedder=ModelGatewayQueryEmbedder(session, self.model_runtime),
+                        vector_index=self.vector_index,
+                    ).retrieve(
+                        RetrievalRequest(
+                            workspace_id=workspace_id,
+                            query=retrieval_query,
+                            top_k=RETRIEVAL_TOP_K,
+                        )
+                    )
 
                 ingest = ResearchEvidenceNormalizer(session).ingest_hits(
                     run_id=run_id,
@@ -98,6 +190,12 @@ class ResearchRetrievalCoordinator:
                     )
 
                 now = utc_now()
+                run = session.get(ResearchRunModel, run_id)
+                if run is not None and run.contract_version >= 2 and ingest.created_count:
+                    run.evidence_revision += 1
+                task_result = json.loads(question.task_result_json or "{}")
+                task_result.pop("pending_query", None)
+                question.task_result_json = json.dumps(task_result, ensure_ascii=False)
                 question.status = "completed"
                 question.retrieval_trace_json = json.dumps(
                     {
@@ -106,6 +204,17 @@ class ResearchRetrievalCoordinator:
                         "hit_ids": [hit.chunk_id for hit in response.hits],
                         "evidence_ids": ingest.evidence_ids,
                         "trace": response.trace.model_dump(mode="json"),
+                        "strong_retrieval": strong_trace,
+                        "request_policy": (
+                            {
+                                "query_allowance": allowance,
+                                "query_request_cost": query_request_cost,
+                                "rewrite": "reuse_planned_task_queries",
+                                "downstream_requests_reserved": True,
+                            }
+                            if strong_trace is not None
+                            else None
+                        ),
                     },
                     ensure_ascii=False,
                     sort_keys=True,
@@ -234,7 +343,41 @@ class ResearchRetrievalCoordinator:
             run.current_step = step_key
             run.updated_at = now
             session.commit()
-            return question.retrieval_query or question.question, run.workspace_id, step.id
+            task_result = json.loads(question.task_result_json or "{}")
+            query = (
+                task_result.get("pending_query") or question.retrieval_query or question.question
+            )
+            return query, run.workspace_id, step.id
+
+    def _reserve_query(
+        self, run_id: str, question_id: str, query: str, *, supplemental: bool
+    ) -> None:
+        """Reserve each actual retrieval before I/O; restart never refunds this counter."""
+        with self.storage.session() as session:
+            ceiling = 16 if supplemental else 14
+            result = session.execute(
+                update(ResearchRunModel)
+                .where(
+                    ResearchRunModel.id == run_id,
+                    ResearchRunModel.retrieval_query_count < ceiling,
+                    ResearchRunModel.cancel_requested.is_(False),
+                    ResearchRunModel.pause_requested.is_(False),
+                )
+                .values(retrieval_query_count=ResearchRunModel.retrieval_query_count + 1)
+            )
+            if cast(CursorResult[object], result).rowcount != 1:
+                session.rollback()
+                raise ApiError(
+                    code="RESEARCH_BUDGET_QUERY_EXHAUSTED",
+                    message="No research query allowance remains or control was requested.",
+                    status_code=409,
+                )
+            question = session.get(ResearchSubQuestionModel, question_id)
+            if question is not None:
+                history = json.loads(question.query_history_json or "[]")
+                history.append(query)
+                question.query_history_json = json.dumps(history, ensure_ascii=False)
+            session.commit()
 
     def _fail_step(
         self,

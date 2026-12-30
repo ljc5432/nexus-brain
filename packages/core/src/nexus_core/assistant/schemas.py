@@ -81,6 +81,7 @@ class AssistantMessageRequest(BaseModel):
     mode: AssistantMode = "knowledge_only"
     max_output_tokens: int = Field(default=1800, ge=64, le=8192)
     temperature: float = Field(default=0.2, ge=0.0, le=1.5)
+    retrieval_strategy: Literal["basic", "strong"] = "basic"
 
 
 class QueryUnderstandingRead(BaseModel):
@@ -99,6 +100,8 @@ class AssistantRetrievalRead(BaseModel):
     fused_candidates: int = Field(ge=0)
     total_ms: int = Field(ge=0)
     warnings: list[str] = Field(default_factory=list)
+    strategy_id: str = "hybrid-rrf-v1"
+    retrieval_queries: list[str] = Field(default_factory=list)
 
 
 class AssistantStreamEvent(BaseModel):

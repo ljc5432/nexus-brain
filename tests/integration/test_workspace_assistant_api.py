@@ -194,3 +194,137 @@ def test_knowledge_only_returns_no_evidence_without_calling_model(tmp_path: Path
         assert final["type"] == "no_evidence"
         assert "没有找到足够可靠的证据" in final["message"]["content"]
         assert final["message"]["citations"] == []
+
+
+def test_strong_product_path_rewrites_queries_and_preserves_citations(tmp_path: Path) -> None:
+    rewrites: list[dict[str, object]] = []
+
+    def transport(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        if request.url.path.endswith("/chat/completions") and not payload.get("stream"):
+            rewrites.append(payload)
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": json.dumps(
+                                    {
+                                        "queries": [
+                                            "advanced parser failure",
+                                            "DOCUMENT_ENGINE_FAILED parser",
+                                            "parser failure identifiers",
+                                        ]
+                                    }
+                                )
+                            }
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 12, "total_tokens": 22},
+                },
+            )
+        return _transport(request)
+
+    with TestClient(
+        create_app(
+            Settings(profile="test", data_dir=tmp_path),
+            credential_store=MemoryCredentialStore(),
+            model_http_client=httpx.AsyncClient(transport=httpx.MockTransport(transport)),
+        ),
+        raise_server_exceptions=False,
+    ) as client:
+        _seed(client)
+        conversation = client.post(
+            "/api/v1/conversations", json={"workspace_id": "workspace-a"}
+        ).json()["id"]
+        response = client.post(
+            f"/api/v1/conversations/{conversation}/messages/stream",
+            json={
+                "query": "What does DOCUMENT_ENGINE_FAILED identify?",
+                "mode": "knowledge_only",
+                "retrieval_strategy": "strong",
+            },
+        )
+        events = [json.loads(line) for line in response.text.splitlines() if line.strip()]
+        retrieval = next(item["retrieval"] for item in events if item["type"] == "retrieval")
+        assert len(rewrites) == 1
+        assert len(retrieval["retrieval_queries"]) == 4
+        assert retrieval["strategy_id"] == "bounded-multiquery-hybrid-rrf-neighbor-v1"
+        completed = next(item for item in events if item["type"] == "completed")
+        assert completed["message"]["citations"][0]["chunk_id"] == "chunk-a"
+        assert completed["message"]["citations"][0]["page"] == 2
+
+
+def test_strong_keeps_sources_nine_through_twenty_four_in_stream_prompt(tmp_path: Path) -> None:
+    prompts: list[str] = []
+
+    def transport(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        if not payload.get("stream"):
+            content = json.dumps({"queries": ["groupalpha", "groupbeta", "groupgamma"]})
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"content": content}}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
+                },
+            )
+        prompts.append(payload["messages"][0]["content"])
+        return httpx.Response(
+            200,
+            text=(
+                'data: {"choices":[{"delta":{"content":"Later evidence [S9] [S24]."}}]}\n\n'
+                'data: {"usage":{"prompt_tokens":10,"completion_tokens":8,"total_tokens":18}}\n\n'
+                "data: [DONE]\n\n"
+            ),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    with TestClient(
+        create_app(
+            Settings(profile="test", data_dir=tmp_path),
+            credential_store=MemoryCredentialStore(),
+            model_http_client=httpx.AsyncClient(transport=httpx.MockTransport(transport)),
+        ),
+        raise_server_exceptions=False,
+    ) as client:
+        _seed(client)
+        with client.app.state.storage.session() as session:
+            seed = session.get(DocumentChunkModel, "chunk-a")
+            assert seed is not None
+            seed.text = "parser groupalpha evidence_00"
+            seed.char_count = len(seed.text)
+            for index in range(1, 24):
+                group = ["groupalpha", "groupbeta", "groupgamma"][index // 8]
+                text = f"parser {group} evidence_{index:02}"
+                session.add(
+                    DocumentChunkModel(
+                        id=f"chunk-{index:02}",
+                        document_id="document-a",
+                        workspace_id="workspace-a",
+                        chunk_index=index,
+                        text=text,
+                        char_count=len(text),
+                        content_hash=f"hash-{index}",
+                        metadata_json=json.dumps({"pages": [index + 1], "parent_key": "all"}),
+                        created_at=seed.created_at,
+                        updated_at=seed.updated_at,
+                    )
+                )
+            session.commit()
+        conversation = client.post(
+            "/api/v1/conversations", json={"workspace_id": "workspace-a"}
+        ).json()["id"]
+        response = client.post(
+            f"/api/v1/conversations/{conversation}/messages/stream",
+            json={"query": "parser", "mode": "knowledge_only", "retrieval_strategy": "strong"},
+        )
+        events = [json.loads(line) for line in response.text.splitlines() if line.strip()]
+        completed = next(item for item in events if item["type"] == "completed")
+        assert len(prompts) == 1
+        for ordinal in range(9, 25):
+            assert f"[S{ordinal}] document=" in prompts[0]
+        for index in range(24):
+            assert f"evidence_{index:02}" in prompts[0]
+        assert [item["ordinal"] for item in completed["message"]["citations"]] == [9, 24]

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import Literal
 
 from sqlalchemy.orm import Session
 
@@ -23,6 +24,16 @@ class CitationSource:
     element_id: str | None
     excerpt: str
     text: str
+
+
+def build_citation_sources_for_strategy(
+    session: Session,
+    retrieval: RetrievalResponse,
+    *,
+    strategy: Literal["basic", "strong"],
+) -> list[CitationSource]:
+    """Keep the retrieval strategy's evidence budget through prompt construction."""
+    return build_citation_sources(session, retrieval, max_sources=24 if strategy == "strong" else 8)
 
 
 def build_citation_sources(

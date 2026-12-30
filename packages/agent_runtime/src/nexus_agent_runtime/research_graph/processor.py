@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from pathlib import Path
 from time import perf_counter
 
 from nexus_core.errors import ApiError
 from nexus_core.knowledge.vector_index import VectorIndex
 from nexus_core.model_gateway import ModelGatewayRuntime
+from nexus_core.model_gateway.request_guard import bind_request_guard
 from nexus_core.observability import record_event
 from nexus_core.request_context import (
     bind_operation_id,
@@ -15,12 +17,13 @@ from nexus_core.request_context import (
     reset_run_id,
     reset_trace_id,
 )
+from nexus_core.research.budget import ResearchRequestBudget
 from nexus_core.research.repository import (
     ResearchRunRepository,
     ResearchSubQuestionRepository,
 )
 from nexus_core.storage import StorageRuntime
-from nexus_core.storage.models import ResearchStepModel, utc_now
+from nexus_core.storage.models import ResearchStepModel, ResearchSubQuestionModel, utc_now
 from sqlalchemy import select
 
 from nexus_agent_runtime.research_graph.runtime import ResearchGraphRuntime
@@ -109,6 +112,7 @@ class ResearchProcessor:
             run_id = run.id
             workspace_id = run.workspace_id
             conversation_id = run.conversation_id
+            bounded = run.contract_version >= 2
             resume_from_interrupt = bool(
                 (run.current_step and run.current_step.startswith("paused:"))
                 or run.current_step
@@ -128,12 +132,17 @@ class ResearchProcessor:
             attributes={"resume_from_interrupt": resume_from_interrupt},
         )
         try:
-            await self.graph.execute(
-                run_id=run_id,
-                workspace_id=workspace_id,
-                conversation_id=conversation_id,
-                resume_from_interrupt=resume_from_interrupt,
-            )
+            with (
+                bind_request_guard(ResearchRequestBudget(self.storage, run_id))
+                if bounded
+                else nullcontext()
+            ):
+                await self.graph.execute(
+                    run_id=run_id,
+                    workspace_id=workspace_id,
+                    conversation_id=conversation_id,
+                    resume_from_interrupt=resume_from_interrupt,
+                )
         except ApiError as error:
             error_code = error.code
             if self._fail_run(run_id, error.code):
@@ -236,6 +245,41 @@ class ResearchProcessor:
                 session.commit()
                 return True
 
+            budget_stop = error_code.startswith(
+                ("RESEARCH_BUDGET", "RESEARCH_USAGE")
+            ) or error_code in {"RESEARCH_PRICE_REQUIRED", "RESEARCH_OUTPUT_LIMIT_REQUIRED"}
+            if run.pause_requested or budget_stop:
+                for question in session.scalars(
+                    select(ResearchSubQuestionModel).where(
+                        ResearchSubQuestionModel.run_id == run_id,
+                        ResearchSubQuestionModel.status == "failed",
+                    )
+                ):
+                    failed_attempt = session.scalar(
+                        select(ResearchStepModel)
+                        .where(
+                            ResearchStepModel.run_id == run_id,
+                            ResearchStepModel.step_key == f"retrieve:{question.id}",
+                            ResearchStepModel.status == "failed",
+                            ResearchStepModel.error_code == error_code,
+                        )
+                        .order_by(ResearchStepModel.attempt_no.desc())
+                        .limit(1)
+                    )
+                    if failed_attempt is not None:
+                        question.status = "pending"
+                        question.updated_at = now
+                run.status = "paused"
+                current = run.current_step or "resume"
+                run.current_step = current if current.startswith("paused:") else f"paused:{current}"
+                run.stop_reason = error_code
+                run.error_code = None
+                run.quality_status = "partial"
+                run.lock_owner = None
+                run.locked_at = None
+                run.updated_at = now
+                session.commit()
+                return True
             run.status = "failed"
             run.error_code = error_code
             run.completed_at = now

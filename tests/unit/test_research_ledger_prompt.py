@@ -28,11 +28,16 @@ def test_ledger_prompt_is_bounded_and_avoids_absence_overclaim() -> None:
         ],
     )
 
-    assert "Prefer 6 to 10 high-value claims" in prompt
+    assert "usually 1 to 4 for a narrow" in prompt
     assert "never exceed 10 claims" in prompt
     assert "not every sentence, formula, or minor detail" in prompt
     assert "do not infer that a fact is absent" in prompt
     assert "clearly phrased as an inference" in prompt
+    assert "background/related work" in prompt
+    assert "Read adjacent context evidence" in prompt
+    assert "excerpt_truncated" in prompt
+    assert "context_complete is false" in prompt
+    assert "citation metadata, not standalone research claims" in prompt
 
 
 def test_research_ledger_schema_hard_limits_claim_count_to_ten() -> None:

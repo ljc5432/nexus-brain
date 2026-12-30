@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 from typing import Any
@@ -9,7 +10,10 @@ from sqlalchemy.orm import Session
 
 from nexus_core.errors import ApiError
 from nexus_core.model_gateway import ModelGatewayRuntime, ModelService
+from nexus_core.model_gateway.request_guard import is_request_guard_stop
 from nexus_core.observability import record_event
+from nexus_core.research.calculations import check_calculation, inline_checks
+from nexus_core.research.ledger_context import build_ledger_context, evidence_metadata
 from nexus_core.research.prompts import build_evidence_ledger_prompt
 from nexus_core.research.repository import (
     ResearchClaimRepository,
@@ -21,6 +25,7 @@ from nexus_core.research.schemas import (
     ResearchLedgerClaimDraft,
     ResearchLedgerOutput,
 )
+from nexus_core.research.versions import invalidate_derived_artifacts
 from nexus_core.storage import StorageRuntime
 from nexus_core.storage.models import (
     ModelProfileModel,
@@ -36,8 +41,25 @@ from nexus_core.storage.models import (
 
 LEDGER_STEP_KEY = "build_evidence_ledger"
 MAX_LEDGER_EVIDENCE_ITEMS = 24
-MAX_LEDGER_EXCERPT_CHARS = 1200
+MAX_LEDGER_EXCERPT_CHARS = 4000
+MAX_LEDGER_TOTAL_EXCERPT_CHARS = 36_000
 MAX_LEDGER_EVIDENCE_PER_SUBQUESTION = 3
+
+
+def _ledger_prompt(
+    *, query: str, sub_questions: list[dict[str, Any]], evidence: list[dict[str, Any]]
+) -> str:
+    prompt = build_evidence_ledger_prompt(
+        query=query, sub_questions=sub_questions, evidence=evidence
+    )
+    if any(item.get("criterion_ids") for item in sub_questions):
+        prompt += (
+            "\nFor every derived numerical calculation, populate the claim's calculations "
+            "with a numeric expression, expected_value and unit. Use only numbers, "
+            "parentheses and + - * /. Preserve the given conditions and denominators. "
+            "Do not treat a correct computation as proof of a method's empirical benefit."
+        )
+    return prompt
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,11 +110,12 @@ class ResearchLedgerCoordinator:
                 fallback_reason="NO_WORKSPACE_EVIDENCE",
             )
 
+        fallback_reason: str | None = None
         try:
             with self.storage.session() as session:
                 result = await ModelService(session, self.model_runtime).generate_structured(
                     model_id=model_id,
-                    input_text=build_evidence_ledger_prompt(
+                    input_text=_ledger_prompt(
                         query=query,
                         sub_questions=sub_questions,
                         evidence=evidence_payload,
@@ -104,8 +127,21 @@ class ResearchLedgerCoordinator:
                 )
             output = result.output
         except ApiError as error:
-            self._fail_step(run_id, step_id, error.code)
-            raise
+            with self.storage.session() as session:
+                run = self._require_run(session, run_id)
+                upgraded = run.contract_version >= 2
+            if not upgraded or is_request_guard_stop(error.code):
+                self._fail_step(run_id, step_id, error.code)
+                raise
+            fallback_reason = error.code
+            output = ResearchLedgerOutput(
+                claims=[
+                    ResearchLedgerClaimDraft(
+                        claim="研究取证或模型处理未完成, 当前无法形成经过支持检查的结论。",
+                        classification="insufficient_evidence",
+                    )
+                ]
+            )
 
         try:
             return self._persist(
@@ -113,7 +149,7 @@ class ResearchLedgerCoordinator:
                 step_id,
                 output,
                 evidence_ids={item["evidence_id"] for item in evidence_payload},
-                fallback_reason=None,
+                fallback_reason=fallback_reason,
             )
         except ApiError as error:
             self._fail_step(run_id, step_id, error.code)
@@ -121,7 +157,14 @@ class ResearchLedgerCoordinator:
 
     def _load_existing(self, run_id: str) -> ResearchLedgerResult | None:
         with self.storage.session() as session:
-            self._require_run(session, run_id)
+            run = self._require_run(session, run_id)
+            if (
+                run.contract_version >= 2
+                and run.ledger_revision is not None
+                and run.ledger_revision != run.evidence_revision
+            ):
+                invalidate_derived_artifacts(session, run)
+                session.commit()
             claims = ResearchClaimRepository(session).list_for_run(run_id)
             if not claims:
                 return None
@@ -156,26 +199,38 @@ class ResearchLedgerCoordinator:
             all_evidence = evidence_repo.list_for_run(run_id)
             links = evidence_repo.links_for_run(run_id)
             questions = ResearchSubQuestionRepository(session).list_for_run(run_id)
+            primary_evidence = [
+                item
+                for item in all_evidence
+                if not evidence_metadata(item).get("ledger_context_only")
+            ]
             selected_ids = self._select_evidence_ids(
                 questions=questions,
                 links=links,
-                all_evidence_ids=[item.id for item in all_evidence],
+                all_evidence_ids=[item.id for item in primary_evidence],
+                document_ids_by_evidence_id={
+                    item.id: item.document_id for item in primary_evidence
+                },
             )
             by_id = {item.id: item for item in all_evidence}
-            evidence_rows = [by_id[evidence_id] for evidence_id in selected_ids]
-            evidence_payload = [
-                {
-                    "evidence_id": item.id,
-                    "document_title": item.document_title_snapshot,
-                    "chunk_id": item.chunk_id,
-                    "page": item.page,
-                    "element_id": item.element_id,
-                    "excerpt": item.excerpt[:MAX_LEDGER_EXCERPT_CHARS],
-                }
-                for item in evidence_rows
-            ]
+            context = build_ledger_context(
+                session,
+                run=run,
+                seeds=[by_id[evidence_id] for evidence_id in selected_ids],
+                links=links,
+                max_items=MAX_LEDGER_EVIDENCE_ITEMS,
+                max_excerpt_chars=MAX_LEDGER_EXCERPT_CHARS,
+                max_total_chars=MAX_LEDGER_TOTAL_EXCERPT_CHARS,
+            )
+            evidence_payload = context.evidence
+            if run.contract_version >= 2 and len(evidence_repo.list_for_run(run_id)) > len(
+                all_evidence
+            ):
+                run.evidence_revision += 1
             sub_questions = [
                 {
+                    "sub_question_id": question.id,
+                    "criterion_ids": json.loads(question.criterion_ids_json or "[]"),
                     "ordinal": question.ordinal,
                     "question": question.question,
                     "purpose": question.purpose,
@@ -193,7 +248,19 @@ class ResearchLedgerCoordinator:
                 started_at=now,
                 completed_at=None,
                 error_code=None,
-                metadata_json=None,
+                metadata_json=json.dumps(
+                    {
+                        "context": context.metadata,
+                        "input_hash": hashlib.sha256(
+                            _ledger_prompt(
+                                query=run.query,
+                                sub_questions=sub_questions,
+                                evidence=evidence_payload,
+                            ).encode("utf-8")
+                        ).hexdigest(),
+                    },
+                    sort_keys=True,
+                ),
             )
             steps.add(step)
             run.current_step = LEDGER_STEP_KEY
@@ -232,7 +299,17 @@ class ResearchLedgerCoordinator:
 
             claims: list[ResearchClaimModel] = []
             links: list[ResearchClaimEvidenceModel] = []
+            calculation_checks: list[dict[str, Any]] = []
             for ordinal, draft in enumerate(output.claims, start=1):
+                if run.contract_version >= 2:
+                    checks = [
+                        check_calculation(item.expression, item.expected_value)
+                        for item in draft.calculations
+                    ] + inline_checks(draft.claim)
+                    calculation_checks.extend({"claim_ordinal": ordinal, **item} for item in checks)
+                    if any(not item["valid"] for item in checks):
+                        draft.classification = "insufficient_evidence"
+                        draft.claim = ("数值校验未通过, 暂不能确认以下事项: " + draft.claim)[:4000]
                 claim_id = str(uuid4())
                 claims.append(
                     ResearchClaimModel(
@@ -267,8 +344,11 @@ class ResearchLedgerCoordinator:
             step.status = "completed"
             step.completed_at = now
             step.error_code = None
+            step_metadata = json.loads(step.metadata_json or "{}")
             step.metadata_json = json.dumps(
                 {
+                    **step_metadata,
+                    "calculation_checks": calculation_checks,
                     "claim_count": len(claims),
                     "evidence_backed_count": sum(
                         claim.classification == "evidence_backed" for claim in claims
@@ -280,11 +360,15 @@ class ResearchLedgerCoordinator:
                     "support_link_count": sum(link.relation == "support" for link in links),
                     "conflict_link_count": sum(link.relation == "conflict" for link in links),
                     "fallback_reason": fallback_reason,
+                    "fallback": fallback_reason is not None,
+                    "reason": fallback_reason,
                 },
                 sort_keys=True,
                 separators=(",", ":"),
             )
             run.current_step = "ledger.completed"
+            if run.contract_version >= 2:
+                run.ledger_revision = run.evidence_revision
             run.updated_at = now
             run.error_code = None
             workspace_id = run.workspace_id
@@ -335,26 +419,33 @@ class ResearchLedgerCoordinator:
         questions: list[ResearchSubQuestionModel],
         links: list[ResearchEvidenceLinkModel],
         all_evidence_ids: list[str],
+        document_ids_by_evidence_id: dict[str, str] | None = None,
     ) -> list[str]:
         question_ids = [question.id for question in questions]
+        allowed_ids = set(all_evidence_ids)
         links_by_question: dict[str, list[ResearchEvidenceLinkModel]] = {
             question_id: [] for question_id in question_ids
         }
         for link in links:
-            if link.sub_question_id in links_by_question:
+            if link.sub_question_id in links_by_question and link.evidence_id in allowed_ids:
                 links_by_question[link.sub_question_id].append(link)
 
         selected: list[str] = []
-        for question_id in question_ids:
-            ranked = sorted(
+        ranked_by_question = {
+            question_id: sorted(
                 links_by_question[question_id],
-                key=lambda link: (link.final_rank or 1_000_000, link.id),
-            )
-            for link in ranked[:MAX_LEDGER_EVIDENCE_PER_SUBQUESTION]:
+                key=lambda link: (link.final_rank or 1_000_000, link.evidence_id),
+            )[:MAX_LEDGER_EVIDENCE_PER_SUBQUESTION]
+            for question_id in question_ids
+        }
+        for rank in range(MAX_LEDGER_EVIDENCE_PER_SUBQUESTION):
+            for question_id in question_ids:
+                ranked = ranked_by_question[question_id]
+                if rank >= len(ranked):
+                    continue
+                link = ranked[rank]
                 if link.evidence_id not in selected:
                     selected.append(link.evidence_id)
-                if len(selected) >= MAX_LEDGER_EVIDENCE_ITEMS:
-                    return selected
 
         coverage: dict[str, tuple[int, int]] = {}
         for evidence_id in all_evidence_ids:
@@ -373,8 +464,19 @@ class ResearchLedgerCoordinator:
                 evidence_id,
             ),
         )
-        selected.extend(remaining[: MAX_LEDGER_EVIDENCE_ITEMS - len(selected)])
-        return selected
+        selected.extend(remaining)
+        if document_ids_by_evidence_id:
+            representatives: list[str] = []
+            represented_documents: set[str] = set()
+            for evidence_id in selected:
+                document_id = document_ids_by_evidence_id[evidence_id]
+                if document_id not in represented_documents:
+                    representatives.append(evidence_id)
+                    represented_documents.add(document_id)
+            selected = representatives + [
+                evidence_id for evidence_id in selected if evidence_id not in representatives
+            ]
+        return selected[:MAX_LEDGER_EVIDENCE_ITEMS]
 
     def _fail_step(self, run_id: str, step_id: str, error_code: str) -> None:
         now = utc_now()

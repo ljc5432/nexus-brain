@@ -11,6 +11,7 @@ from nexus_core.errors import ApiError
 from nexus_core.model_gateway.credentials import MemoryCredentialStore
 from nexus_core.model_gateway.runtime import ModelGatewayRuntime
 from nexus_core.research.ledger import ResearchLedgerCoordinator
+from nexus_core.research.ledger_context import build_ledger_context
 from nexus_core.storage import StorageRuntime
 from nexus_core.storage.models import (
     ConversationModel,
@@ -21,6 +22,7 @@ from nexus_core.storage.models import (
     ResearchClaimEvidenceModel,
     ResearchClaimModel,
     ResearchEvidenceItemModel,
+    ResearchEvidenceLinkModel,
     ResearchRunModel,
     ResearchStepModel,
     ResearchSubQuestionModel,
@@ -297,6 +299,400 @@ def test_ledger_persists_claim_relations_and_is_idempotent(tmp_path: Path) -> No
             storage.close()
 
     asyncio.run(scenario())
+
+
+def _seed_neighbor_context(
+    storage: StorageRuntime, *, neighbor_parent: str | None = "section:method"
+) -> str:
+    _seed(storage)
+    correction = (
+        "The previous formulation describes earlier work. "
+        + "The method considers input attributes and graph structure jointly. " * 24
+        + "In this work, we avoid explicit graph-based regularization in the loss function."
+    )
+    with storage.session() as session:
+        seed = session.get(ResearchEvidenceItemModel, "evidence-a")
+        source = session.get(DocumentChunkModel, "chunk-0")
+        neighbor = session.get(DocumentChunkModel, "chunk-1")
+        assert seed is not None and source is not None and neighbor is not None
+        source.text = "Earlier graph methods use an explicit graph Laplacian regularization term."
+        source.char_count = len(source.text)
+        source.metadata_json = json.dumps(
+            {"parent_key": "section:method", "pages": [1], "element_ids": ["background"]}
+        )
+        seed.excerpt = source.text
+        seed.parent_key = "section:method"
+        neighbor.text = correction
+        neighbor.char_count = len(correction)
+        neighbor.metadata_json = json.dumps(
+            {"parent_key": neighbor_parent, "pages": [2], "element_ids": ["correction"]}
+        )
+        session.query(ResearchEvidenceItemModel).filter_by(id="evidence-b").delete()
+        session.add(
+            ResearchEvidenceLinkModel(
+                id="link-seed",
+                sub_question_id="sq-1",
+                evidence_id="evidence-a",
+                final_rank=1,
+                dense_score=0.9,
+                lexical_score=None,
+                fusion_score=0.9,
+                rerank_score=0.9,
+            )
+        )
+        now = datetime.now(UTC)
+        session.add(
+            DocumentChunkModel(
+                id="chunk-2",
+                document_id="document-a",
+                workspace_id="workspace-a",
+                chunk_index=2,
+                text="This farther chunk must not become a seed during a ledger retry.",
+                content_hash="f" * 64,
+                char_count=67,
+                metadata_json=neighbor.metadata_json,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        session.commit()
+    assert len(correction) > 1200
+    return correction
+
+
+def test_ledger_recovers_addressable_context_without_recursive_expansion(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        storage = StorageRuntime(tmp_path / "db" / "nexus-brain.db")
+        storage.initialize()
+        correction = _seed_neighbor_context(storage)
+        neighbor_id = ""
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            prompt = "\n".join(
+                message["content"] for message in json.loads(request.content)["messages"]
+            )
+            evidence = json.loads(prompt.split("Canonical workspace evidence JSON:\n", 1)[1])
+            neighbor = next(item for item in evidence if item["chunk_id"] == "chunk-1")
+            assert neighbor["excerpt"] == correction
+            assert neighbor["page"] == 2
+            assert neighbor["element_id"] == "correction"
+            assert neighbor["context_for_evidence_ids"] == ["evidence-a"]
+            assert not neighbor["excerpt_truncated"]
+            assert {item["chunk_id"] for item in evidence} == {"chunk-0", "chunk-1"}
+            content = json.dumps(
+                {
+                    "claims": [
+                        {
+                            "claim": "The method avoids explicit graph-based regularization.",
+                            "classification": "evidence_backed",
+                            "supporting_evidence_ids": [neighbor_id],
+                            "conflicting_evidence_ids": [],
+                        }
+                    ]
+                }
+            )
+            return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+        runtime = ModelGatewayRuntime(
+            credential_store=MemoryCredentialStore(),
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        )
+        try:
+            coordinator = ResearchLedgerCoordinator(storage=storage, model_runtime=runtime)
+            first = coordinator._begin_step("run-a")[3]
+            neighbor_id = next(
+                item["evidence_id"] for item in first if item["chunk_id"] == "chunk-1"
+            )
+            second = coordinator._begin_step("run-a")[3]
+            assert first == second
+            result = await coordinator.build("run-a")
+            assert result.support_link_count == 1
+            with storage.session() as session:
+                items = list(session.scalars(select(ResearchEvidenceItemModel)))
+                assert len(items) == 2
+                neighbor = session.get(ResearchEvidenceItemModel, neighbor_id)
+                assert neighbor is not None and neighbor.chunk_id == "chunk-1"
+                assert json.loads(neighbor.source_metadata_json or "{}")["ledger_context_only"]
+                link = session.scalar(select(ResearchClaimEvidenceModel))
+                assert link is not None and link.evidence_id == neighbor_id
+                step = session.scalar(
+                    select(ResearchStepModel).where(ResearchStepModel.status == "completed")
+                )
+                assert step is not None
+                assert (
+                    json.loads(step.metadata_json or "{}")["context"]["context_neighbor_count"] == 1
+                )
+        finally:
+            await runtime.close()
+            storage.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("neighbor_parent", [None, "section:unrelated"])
+def test_ledger_context_does_not_cross_section_boundaries(
+    tmp_path: Path, neighbor_parent: str | None
+) -> None:
+    storage = StorageRuntime(tmp_path / "db" / "nexus-brain.db")
+    storage.initialize()
+    try:
+        _seed_neighbor_context(storage, neighbor_parent=neighbor_parent)
+        with storage.session() as session:
+            run = session.get(ResearchRunModel, "run-a")
+            seed = session.get(ResearchEvidenceItemModel, "evidence-a")
+            assert run is not None and seed is not None
+            context = build_ledger_context(
+                session,
+                run=run,
+                seeds=[seed],
+                links=list(session.scalars(select(ResearchEvidenceLinkModel))),
+                max_items=24,
+                max_excerpt_chars=4000,
+                max_total_chars=36_000,
+            )
+            assert [item["chunk_id"] for item in context.evidence] == ["chunk-0"]
+    finally:
+        storage.close()
+
+
+@pytest.mark.parametrize("budget", ["items", "characters"])
+def test_ledger_context_preserves_document_representative_under_budget(
+    tmp_path: Path, budget: str
+) -> None:
+    storage = StorageRuntime(tmp_path / "db" / "nexus-brain.db")
+    storage.initialize()
+    try:
+        _seed_neighbor_context(storage)
+        with storage.session() as session:
+            run = session.get(ResearchRunModel, "run-a")
+            seed = session.get(ResearchEvidenceItemModel, "evidence-a")
+            assert run is not None and seed is not None
+            arguments = dict(
+                run=run,
+                seeds=[seed],
+                links=list(session.scalars(select(ResearchEvidenceLinkModel))),
+                max_items=1 if budget == "items" else 24,
+                max_excerpt_chars=4000,
+                max_total_chars=36_000 if budget == "items" else 200,
+            )
+            context = build_ledger_context(session, **arguments)
+            assert [item["chunk_id"] for item in context.evidence] == ["chunk-0"]
+            assert context.evidence[0]["context_complete"] is False
+            assert context.evidence[0]["missing_context_chunk_ids"] == ["chunk-1"]
+            assert context.metadata["incomplete_context_seed_count"] == 1
+            assert len(list(session.scalars(select(ResearchEvidenceItemModel)))) == 1
+    finally:
+        storage.close()
+
+
+def test_ledger_context_reports_excerpt_truncation_and_total_chars(tmp_path: Path) -> None:
+    storage = StorageRuntime(tmp_path / "db" / "nexus-brain.db")
+    storage.initialize()
+    try:
+        correction = _seed_neighbor_context(storage)
+        with storage.session() as session:
+            run = session.get(ResearchRunModel, "run-a")
+            seed = session.get(ResearchEvidenceItemModel, "evidence-a")
+            assert run is not None and seed is not None
+            context = build_ledger_context(
+                session,
+                run=run,
+                seeds=[seed],
+                links=list(session.scalars(select(ResearchEvidenceLinkModel))),
+                max_items=2,
+                max_excerpt_chars=200,
+                max_total_chars=400,
+            )
+            neighbor = next(item for item in context.evidence if item["chunk_id"] == "chunk-1")
+            assert neighbor["excerpt"] == correction[:200]
+            assert neighbor["excerpt_original_chars"] == len(correction)
+            assert neighbor["excerpt_truncated"]
+            assert context.metadata["excerpt_chars"] == sum(
+                len(item["excerpt"]) for item in context.evidence
+            )
+            assert context.metadata["excerpt_chars"] <= 400
+            assert context.metadata["truncated_evidence_count"] == 1
+    finally:
+        storage.close()
+
+
+@pytest.mark.parametrize(
+    "invalid_source", ["archived", "not_ready", "seed_workspace", "neighbor_workspace"]
+)
+def test_ledger_context_rejects_inactive_or_cross_workspace_sources(
+    tmp_path: Path, invalid_source: str
+) -> None:
+    storage = StorageRuntime(tmp_path / "db" / "nexus-brain.db")
+    storage.initialize()
+    try:
+        _seed_neighbor_context(storage)
+        with storage.session() as session:
+            document = session.get(DocumentModel, "document-a")
+            assert document is not None
+            if invalid_source == "archived":
+                document.archived_at = datetime.now(UTC)
+            elif invalid_source == "not_ready":
+                document.status = "pending"
+            else:
+                now = datetime.now(UTC)
+                session.add(
+                    WorkspaceModel(
+                        id="another-workspace",
+                        name="Another Workspace",
+                        name_key="another workspace",
+                        description=None,
+                        created_at=now,
+                        updated_at=now,
+                        archived_at=None,
+                    )
+                )
+                session.flush()
+                chunk_id = "chunk-0" if invalid_source == "seed_workspace" else "chunk-1"
+                chunk = session.get(DocumentChunkModel, chunk_id)
+                assert chunk is not None
+                chunk.workspace_id = "another-workspace"
+            run = session.get(ResearchRunModel, "run-a")
+            seed = session.get(ResearchEvidenceItemModel, "evidence-a")
+            assert run is not None and seed is not None
+            with pytest.raises(ApiError) as caught:
+                build_ledger_context(
+                    session,
+                    run=run,
+                    seeds=[seed],
+                    links=list(session.scalars(select(ResearchEvidenceLinkModel))),
+                    max_items=24,
+                    max_excerpt_chars=4000,
+                    max_total_chars=36_000,
+                )
+            assert caught.value.code in {
+                "RESEARCH_EVIDENCE_SOURCE_INVALID",
+                "RESEARCH_WORKSPACE_ISOLATION_VIOLATION",
+            }
+    finally:
+        storage.close()
+
+
+def test_ledger_context_reserves_cross_document_seeds_before_expanding(tmp_path: Path) -> None:
+    storage = StorageRuntime(tmp_path / "db" / "nexus-brain.db")
+    storage.initialize()
+    try:
+        _seed_neighbor_context(storage)
+        now = datetime.now(UTC)
+        with storage.session() as session:
+            for index in range(8):
+                document_id = f"extra-document-{index}"
+                session.add(
+                    DocumentModel(
+                        id=document_id,
+                        workspace_id="workspace-a",
+                        title=f"Paper {index}",
+                        original_filename=f"paper-{index}.md",
+                        media_type="text/markdown",
+                        content_hash=f"{index + 1:064x}",
+                        file_size=1000,
+                        status="ready",
+                        chunk_count=3,
+                        embedding_model_id=None,
+                        qdrant_collection=None,
+                        embedding_dimensions=None,
+                        created_at=now,
+                        updated_at=now,
+                        archived_at=None,
+                    )
+                )
+                session.flush()
+                texts = [
+                    "Historical approaches assumed that all nodes share a single representation.",
+                    f"Paper {index} instead updates separate representations for observed nodes.",
+                    "Missing attributes prevent the earlier update; this distinction matters.",
+                ]
+                for chunk_index, text in enumerate(texts):
+                    session.add(
+                        DocumentChunkModel(
+                            id=f"extra-chunk-{index}-{chunk_index}",
+                            document_id=document_id,
+                            workspace_id="workspace-a",
+                            chunk_index=chunk_index,
+                            text=text,
+                            content_hash="b" * 64,
+                            char_count=len(text),
+                            metadata_json=json.dumps({"parent_key": "section:method"}),
+                            created_at=now,
+                            updated_at=now,
+                        )
+                    )
+                session.flush()
+                evidence_id = f"extra-evidence-{index}"
+                session.add(
+                    ResearchEvidenceItemModel(
+                        id=evidence_id,
+                        run_id="run-a",
+                        workspace_id="workspace-a",
+                        document_id=document_id,
+                        document_title_snapshot=f"Paper {index}",
+                        chunk_id=f"extra-chunk-{index}-1",
+                        chunk_index=1,
+                        page=None,
+                        element_id=None,
+                        parent_key="section:method",
+                        excerpt=texts[1],
+                        normalized_fingerprint="e" * 64,
+                        source_metadata_json=None,
+                        created_at=now,
+                    )
+                )
+                session.flush()
+                session.add(
+                    ResearchEvidenceLinkModel(
+                        id=f"extra-link-{index}",
+                        sub_question_id="sq-1",
+                        evidence_id=evidence_id,
+                        final_rank=index + 2,
+                        dense_score=None,
+                        lexical_score=None,
+                        fusion_score=None,
+                        rerank_score=None,
+                    )
+                )
+            session.flush()
+            run = session.get(ResearchRunModel, "run-a")
+            assert run is not None
+            seeds = list(session.scalars(select(ResearchEvidenceItemModel)))
+            context = build_ledger_context(
+                session,
+                run=run,
+                seeds=seeds,
+                links=list(session.scalars(select(ResearchEvidenceLinkModel))),
+                max_items=24,
+                max_excerpt_chars=4000,
+                max_total_chars=36_000,
+            )
+            assert {item["evidence_id"] for item in context.evidence}.issuperset(
+                {seed.id for seed in seeds}
+            )
+            assert {item["document_id"] for item in context.evidence} == {
+                seed.document_id for seed in seeds
+            }
+            assert len(context.evidence) <= 24
+            assert context.metadata["selected_document_count"] == 9
+            assert context.metadata["incomplete_context_seed_count"] > 0
+            assert context.metadata["excerpt_chars"] <= 36_000
+    finally:
+        storage.close()
+
+
+def test_ledger_seed_selection_preserves_documents_beyond_rank_cutoff() -> None:
+    evidence_ids = [f"evidence-{index:02d}" for index in range(30)]
+    document_ids = dict.fromkeys(evidence_ids, "frequent-document")
+    document_ids[evidence_ids[-1]] = "different-document"
+    selected = ResearchLedgerCoordinator._select_evidence_ids(
+        questions=[],
+        links=[],
+        all_evidence_ids=evidence_ids,
+        document_ids_by_evidence_id=document_ids,
+    )
+    assert len(selected) == 24
+    assert evidence_ids[-1] in selected
 
 
 def test_ledger_rejects_evidence_ids_outside_the_run(tmp_path: Path) -> None:

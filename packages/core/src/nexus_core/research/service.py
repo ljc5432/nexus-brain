@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from typing import cast
 from uuid import uuid4
@@ -7,6 +8,7 @@ from uuid import uuid4
 from sqlalchemy.orm import Session
 
 from nexus_core.errors import ApiError
+from nexus_core.research.budget import initial_budget_state
 from nexus_core.research.repository import (
     ResearchClaimRepository,
     ResearchEvidenceRepository,
@@ -34,6 +36,7 @@ from nexus_core.research.schemas import (
 )
 from nexus_core.storage.models import (
     ConversationModel,
+    DocumentModel,
     ModelProfileModel,
     ResearchClaimModel,
     ResearchEvidenceItemModel,
@@ -61,9 +64,26 @@ class ResearchService:
         self._require_conversation(payload.conversation_id, workspace_id=payload.workspace_id)
         if payload.generation_model_id is not None:
             self._require_structured_generation_model(payload.generation_model_id)
+        if payload.document_ids is not None:
+            for document_id in payload.document_ids:
+                document = self.session.get(DocumentModel, document_id)
+                if (
+                    document is None
+                    or document.workspace_id != payload.workspace_id
+                    or document.archived_at is not None
+                    or document.status != "ready"
+                ):
+                    raise ApiError(
+                        code="RESEARCH_DOCUMENT_SCOPE_INVALID",
+                        message="Research sources must be ready documents in this workspace.",
+                        status_code=409,
+                    )
 
         now = utc_now()
         run = ResearchRunModel(
+            budget_state_json=(
+                initial_budget_state(payload.budget) if payload.contract_version >= 2 else None
+            ),
             id=str(uuid4()),
             workspace_id=payload.workspace_id,
             conversation_id=payload.conversation_id,
@@ -74,6 +94,10 @@ class ResearchService:
             cancel_requested=False,
             generation_model_id=payload.generation_model_id,
             scope_json=None,
+            contract_version=payload.contract_version,
+            allowed_document_ids_json=None
+            if payload.document_ids is None
+            else json.dumps(list(dict.fromkeys(payload.document_ids))),
             planning_completed_at=None,
             evidence_completed_at=None,
             ledger_completed_at=None,
@@ -291,6 +315,16 @@ class ResearchService:
     @staticmethod
     def _read(run: ResearchRunModel) -> ResearchRunRead:
         return ResearchRunRead(
+            contract_version=run.contract_version,
+            evidence_revision=run.evidence_revision,
+            ledger_revision=run.ledger_revision,
+            assessment_json=run.assessment_json,
+            repair_round=run.repair_round,
+            retrieval_query_count=run.retrieval_query_count,
+            supplemental_query_count=run.supplemental_query_count,
+            quality_status=run.quality_status,
+            stop_reason=run.stop_reason,
+            budget_state_json=run.budget_state_json,
             id=run.id,
             workspace_id=run.workspace_id,
             conversation_id=run.conversation_id,
@@ -331,6 +365,10 @@ class ResearchService:
     @staticmethod
     def _sub_question_read(question: ResearchSubQuestionModel) -> ResearchSubQuestionRead:
         return ResearchSubQuestionRead(
+            criterion_ids_json=question.criterion_ids_json,
+            outcome_status=question.outcome_status,
+            task_result_json=question.task_result_json,
+            query_history_json=question.query_history_json,
             id=question.id,
             run_id=question.run_id,
             ordinal=question.ordinal,
@@ -394,6 +432,8 @@ class ResearchService:
     @staticmethod
     def _report_read(report: ResearchReportModel) -> ResearchReportRead:
         return ResearchReportRead(
+            evidence_revision=report.evidence_revision,
+            semantic_review_json=report.semantic_review_json,
             id=report.id,
             run_id=report.run_id,
             executive_summary=report.executive_summary,

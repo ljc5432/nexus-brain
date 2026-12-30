@@ -11,6 +11,7 @@ from nexus_core.errors import ApiError
 from nexus_core.knowledge.errors import IngestionError
 from nexus_core.knowledge.repository import DocumentChunkRepository, DocumentRepository
 from nexus_core.knowledge.vector_index import VectorIndex
+from nexus_core.model_gateway.request_guard import is_request_guard_stop
 from nexus_core.model_gateway.runtime import ModelGatewayRuntime
 from nexus_core.model_gateway.service import ModelService
 from nexus_core.observability import record_event
@@ -27,10 +28,31 @@ from nexus_core.retrieval.schemas import (
     RetrievalTrace,
     RetrievedChunk,
 )
-from nexus_core.storage.models import DocumentChunkModel, WorkspaceModel
+from nexus_core.storage.models import (
+    DocumentChunkModel,
+    ModelProfileModel,
+    ModelProviderModel,
+    WorkspaceModel,
+)
 
 _MAX_EMBEDDING_TARGETS = 3
 _BENCHMARK_CANDIDATE_LIMIT = 20
+
+
+def physical_embedding_request_bound(session: Session, workspace_id: str) -> int:
+    """Bound one dense query's provider requests using the same target order as retrieval.
+
+    Document allowlists currently filter hits after embedding all workspace targets.
+    Count each selected collection separately, including its provider retry allowance.
+    The minimum of one also conservatively budgets lexical-only/empty workspaces.
+    """
+    targets = DocumentRepository(session).retrieval_targets(workspace_id)[:_MAX_EMBEDDING_TARGETS]
+    cost = 0
+    for model_id, _collection in targets:
+        model = session.get(ModelProfileModel, model_id)
+        provider = session.get(ModelProviderModel, model.provider_id) if model is not None else None
+        cost += max(0, provider.max_retries) + 1 if provider is not None else 1
+    return max(1, cost)
 
 
 class QueryEmbedder(Protocol):
@@ -96,6 +118,8 @@ class RetrievalService:
                         limit=request.dense_limit,
                     )
                 except (ApiError, IngestionError) as error:
+                    if is_request_guard_stop(error.code):
+                        raise
                     dense_error_code = error.code
                     warnings.append(f"Dense retrieval degraded to lexical-only: {error.code}.")
                     break
@@ -108,6 +132,17 @@ class RetrievalService:
                 key=lambda item: (-item[1], item[0]),
             )
         ][: request.dense_limit]
+        if request.document_ids is not None:
+            allowed_documents = set(request.document_ids)
+            scoped_chunks = self.chunks.get_many(dense_ids)
+            allowed_chunks = {
+                chunk.id for chunk in scoped_chunks if chunk.document_id in allowed_documents
+            }
+            dense_ids = [chunk_id for chunk_id in dense_ids if chunk_id in allowed_chunks]
+            # VectorIndex's current public protocol only supports workspace filtering. Never
+            # imply that post-filtering a bounded vector pool exhausts the selected documents.
+            if self.vector_index is not None:
+                warnings.append("Document scope filters dense candidates after bounded search.")
         dense_ms = _elapsed_ms(dense_started)
 
         lexical_started = perf_counter()
@@ -116,6 +151,7 @@ class RetrievalService:
             workspace_id=request.workspace_id,
             query=request.query,
             limit=request.lexical_limit,
+            document_ids=request.document_ids,
         )
         lexical_ids = [item.chunk_id for item in lexical_hits]
         lexical_scores = {item.chunk_id: item.score for item in lexical_hits}
@@ -138,6 +174,7 @@ class RetrievalService:
                 or document.workspace_id != request.workspace_id
                 or document.status != "ready"
                 or document.archived_at is not None
+                or (request.document_ids is not None and document.id not in request.document_ids)
             ):
                 continue
             metadata = _metadata(model)

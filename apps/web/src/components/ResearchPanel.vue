@@ -7,6 +7,8 @@ import { useModelStore } from "../stores/models";
 import { useResearchStore } from "../stores/research";
 import type { DocumentInspector as DocumentInspectorData } from "../types/knowledge";
 import type {
+  ResearchAssessment,
+  ResearchBudgetSummary,
   ResearchCitationSource,
   ResearchCitationValidation,
   ResearchEvidenceLink,
@@ -59,6 +61,33 @@ const canCreate = computed(
 );
 
 const scope = computed(() => parseJson<ResearchScope>(research.detail?.run.scope_json ?? null));
+const assessment = computed(() => parseJson<ResearchAssessment>(research.detail?.run.assessment_json ?? null));
+const budget = computed(() => parseJson<ResearchBudgetSummary>(research.detail?.run.budget_state_json ?? null));
+const outcomeLabels: Record<string, string> = {
+  pending: "待验收", sufficient: "已形成成果", partial: "部分完成", insufficient: "证据不足",
+  conflicted: "存在冲突", not_assessed: "待检查", automated_checked: "已自动检查",
+  automated_reviewed: "已自动检查", supported: "自动检查通过", needs_review: "需要复核",
+  automated_review_passed: "自动检查通过", insufficient_evidence: "证据不足",
+};
+function outcomeLabel(value?: string): string { return value ? outcomeLabels[value] ?? value : "待验收"; }
+function criterionText(id: string): string {
+  const index = Number(id.replace(/^C/, "")) - 1;
+  return scope.value?.success_criteria[index] ?? id;
+}
+function taskCriteria(question: ResearchSubQuestion): string[] {
+  return parseJson<string[]>(question.criterion_ids_json ?? null) ?? [];
+}
+function exportReport(): void {
+  const report = research.detail?.report;
+  if (!report?.report_markdown) return;
+  const blob = new Blob([report.report_markdown], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `research-${research.activeRun?.id ?? "report"}.md`;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 const citationValidation = computed(() =>
   parseJson<ResearchCitationValidation>(
     research.detail?.report?.citation_validation_json ?? null,
@@ -323,6 +352,19 @@ function openCitation(label: string): void {
             <p v-if="research.activeRun.error_code" class="research-failure-copy">
               {{ research.activeRun.error_code }}
             </p>
+            <p v-if="research.activeRun.contract_version === 2" class="muted">
+              成果：{{ outcomeLabel(research.activeRun.quality_status) }}
+              · 证据版本 {{ research.activeRun.evidence_revision ?? 0 }}
+              · 检索 {{ research.activeRun.retrieval_query_count ?? 0 }}/16
+              · 补查 {{ research.activeRun.supplemental_query_count ?? 0 }}/2
+            </p>
+            <p v-if="budget" class="muted">
+              模型请求 {{ budget.request_count ?? 0 }}/{{ budget.limits?.max_requests ?? 24 }}
+              · 输入 {{ budget.input_tokens ?? 0 }} / 输出 {{ budget.output_tokens ?? 0 }} tokens
+              · {{ budget.monetary_cost_known ? `估算费用 ¥${((budget.cost_micros ?? 0) / 1000000).toFixed(4)}` : "费用未定价" }}
+              <span v-if="budget.unknown_requests" class="research-warning"> · {{ budget.unknown_requests }} 次请求用量待确认</span>
+            </p>
+            <p v-if="research.activeRun.stop_reason" class="research-warning">停止原因：{{ research.activeRun.stop_reason }}</p>
             <p v-if="research.activeRun.pause_requested && research.activeRun.status !== 'paused'" class="research-warning">
               Pause requested. The worker will stop at the next durable safe boundary.
             </p>
@@ -370,6 +412,16 @@ function openCitation(label: string): void {
           </span>
         </section>
 
+        <section v-if="assessment?.criteria?.length" class="research-section">
+          <div class="research-section-head"><div><p class="eyebrow">DELIVERABLES</p><h3>研究成果验收</h3></div><span>自动检查 · 仍需核对原文</span></div>
+          <div class="research-subquestions">
+            <article v-for="item in assessment.criteria" :key="item.criterion_id" class="research-subquestion-card">
+              <div class="research-card-head"><strong>{{ item.criterion_id }} · {{ criterionText(item.criterion_id) }}</strong><b>{{ outcomeLabel(item.status) }}</b></div>
+              <p>{{ item.reason }}</p>
+            </article>
+          </div>
+        </section>
+
         <section class="research-section">
           <div class="research-section-head">
             <div>
@@ -410,6 +462,10 @@ function openCitation(label: string): void {
               </div>
               <h4>{{ question.question }}</h4>
               <p v-if="question.purpose" class="muted">{{ question.purpose }}</p>
+              <p v-if="research.activeRun.contract_version === 2" class="muted">
+                成果：{{ outcomeLabel(question.outcome_status) }}
+                <span v-if="taskCriteria(question).length"> · 对应目标 {{ taskCriteria(question).join("、") }}</span>
+              </p>
               <div class="research-query-box">
                 <small>retrieval_query</small>
                 <code>{{ question.retrieval_query ?? question.question }}</code>
@@ -529,12 +585,13 @@ function openCitation(label: string): void {
               <p class="eyebrow">FINAL REPORT</p>
               <h3>研究报告</h3>
             </div>
+            <button v-if="research.detail?.report?.report_markdown" type="button" class="secondary small" @click="exportReport">导出 Markdown</button>
             <span
               v-if="citationValidation"
               class="research-validation"
               :class="citationValidation.status"
             >
-              {{ citationValidation.validator }} · {{ citationValidation.status }} · {{ citationValidation.source_count }} sources
+              来源与结构检查：{{ citationValidation.status }} · {{ citationValidation.source_count }} 个来源
             </span>
             <span v-else>not ready</span>
           </div>

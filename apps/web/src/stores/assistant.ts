@@ -166,6 +166,7 @@ export const useAssistantStore = defineStore("assistant", () => {
         {
           query: text,
           mode: mode.value,
+          retrieval_strategy: "strong",
         },
         (event) => {
           const currentUser = messages.value[userIndex];

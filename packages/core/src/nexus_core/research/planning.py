@@ -11,6 +11,7 @@ from nexus_core.model_gateway import ModelGatewayRuntime, ModelService
 from nexus_core.research.prompts import build_decomposition_prompt, build_scope_prompt
 from nexus_core.research.repository import ResearchStepRepository, ResearchSubQuestionRepository
 from nexus_core.research.schemas import (
+    MAX_RESEARCH_SUB_QUESTIONS,
     ResearchDecompositionOutput,
     ResearchScopeOutput,
     ResearchSubQuestionDraft,
@@ -51,11 +52,14 @@ class ResearchPlanningCoordinator:
         query, model_id, step_id = self._begin_model_step(run_id, SCOPE_STEP_KEY)
         try:
             with self.storage.session() as session:
+                output_limit = (
+                    3200 if self._require_run(session, run_id).contract_version >= 2 else 900
+                )
                 result = await ModelService(session, self.model_runtime).generate_structured(
                     model_id=model_id,
                     input_text=build_scope_prompt(query),
                     response_model=ResearchScopeOutput,
-                    max_output_tokens=900,
+                    max_output_tokens=output_limit,
                     temperature=0.0,
                     schema_name="research_scope",
                 )
@@ -69,7 +73,7 @@ class ResearchPlanningCoordinator:
                 self._fail_step(run_id, step_id, error.code)
                 raise
             scope = ResearchScopeOutput(
-                goal=query,
+                goal=query[:4000],
                 constraints=["Use workspace evidence only."],
                 success_criteria=[
                     "Answer the research question with grounded evidence and mark insufficient "
@@ -114,10 +118,10 @@ class ResearchPlanningCoordinator:
             decomposition = ResearchDecompositionOutput(
                 sub_questions=[
                     ResearchSubQuestionDraft(
-                        question=query,
+                        question=query[:4000],
                         purpose="Collect sufficient workspace evidence to answer the original "
                         "research question.",
-                        retrieval_query=query,
+                        retrieval_query=query[:2000],
                     )
                 ]
             )
@@ -152,6 +156,10 @@ class ResearchPlanningCoordinator:
                         question=row.question,
                         purpose=row.purpose or "Research",
                         retrieval_query=row.retrieval_query or row.question,
+                        criterion_ids=json.loads(row.criterion_ids_json or "[]"),
+                        expected_output=json.loads(row.task_result_json or "{}").get(
+                            "expected_output", ""
+                        ),
                     )
                     for row in rows
                 ]
@@ -218,6 +226,86 @@ class ResearchPlanningCoordinator:
             if step is None:
                 raise RuntimeError("Research decomposition step disappeared before persistence.")
 
+            mapping_metadata: dict[str, object] | None = None
+            fallback_ordinal: int | None = None
+            unmapped_ordinals: list[int] = []
+            if run.contract_version >= 2:
+                scope = ResearchScopeOutput.model_validate_json(run.scope_json or "{}")
+                known = {item["criterion_id"] for item in scope.criteria}
+                invalid_by_task: dict[str, list[str]] = {}
+                for ordinal, item in enumerate(decomposition.sub_questions, start=1):
+                    invalid = sorted(set(item.criterion_ids) - known)
+                    if invalid:
+                        invalid_by_task[str(ordinal)] = invalid
+                    item.criterion_ids = list(
+                        dict.fromkeys(value for value in item.criterion_ids if value in known)
+                    )
+                    if not item.criterion_ids:
+                        unmapped_ordinals.append(ordinal)
+                covered = {
+                    value for item in decomposition.sub_questions for value in item.criterion_ids
+                }
+                missing = known - covered
+                fallback_ids: list[str] = []
+                if missing and len(decomposition.sub_questions) < MAX_RESEARCH_SUB_QUESTIONS:
+                    # Keep every usable model task. A mapping assigns work, not evidence
+                    # sufficiency; add at most one bounded task for explicit missing text.
+                    query_prefix = f"{scope.goal[:300]}\n"
+                    question_prefix = "补充尚未映射的交付目标,收集依据并提出待验证方案:\n"
+                    purpose_prefix = (
+                        "补充遗漏目标的依据或工程前提;证据不足时记录缺口,不得声称目标已完成:\n"
+                    )
+                    output_prefix = "给出有依据的条件性方案或明确缺口;下列目标尚未验收:\n"
+                    text_limit = min(
+                        2000 - len(query_prefix),
+                        2000 - len(purpose_prefix),
+                        2000 - len(output_prefix),
+                        4000 - len(question_prefix),
+                    )
+                    fragments: list[str] = []
+                    used = 0
+                    for criterion in scope.criteria:
+                        if criterion["criterion_id"] not in missing:
+                            continue
+                        fragment = (
+                            f"{criterion['criterion_id']}: {criterion['required_deliverable']}"
+                        )
+                        additional = len(fragment) + bool(fragments)
+                        if used + additional > text_limit:
+                            continue
+                        fragments.append(fragment)
+                        fallback_ids.append(criterion["criterion_id"])
+                        used += additional
+                    if fallback_ids:
+                        text = "\n".join(fragments)
+                        decomposition.sub_questions.append(
+                            ResearchSubQuestionDraft(
+                                question=question_prefix + text,
+                                purpose=purpose_prefix + text,
+                                retrieval_query=query_prefix + text,
+                                criterion_ids=fallback_ids,
+                                expected_output=output_prefix + text,
+                            )
+                        )
+                        fallback_ordinal = len(decomposition.sub_questions)
+                if missing or invalid_by_task or unmapped_ordinals:
+                    remaining = sorted(missing - set(fallback_ids))
+                    mapping_metadata = {
+                        "model_mapped_criterion_ids": sorted(covered),
+                        "fallback_criterion_ids": fallback_ids,
+                        "unmapped_criterion_ids": remaining,
+                        "invalid_criterion_ids_by_task": invalid_by_task,
+                        "unmapped_task_ordinals": unmapped_ordinals,
+                        "verification_status": "not_assessed",
+                    }
+                    fallback_reason = (
+                        "PLAN_CRITERIA_UNMAPPED"
+                        if remaining
+                        else "PLAN_COVERAGE_SUPPLEMENTED"
+                        if fallback_ids
+                        else "PLAN_CRITERION_IDS_FILTERED"
+                    )
+
             repo = ResearchSubQuestionRepository(session)
             existing = repo.list_for_run(run_id)
             if existing:
@@ -233,6 +321,23 @@ class ResearchPlanningCoordinator:
                         retrieval_query=item.retrieval_query.strip(),
                         status="pending",
                         retrieval_trace_json=None,
+                        criterion_ids_json=json.dumps(item.criterion_ids),
+                        task_result_json=json.dumps(
+                            {
+                                "expected_output": item.expected_output,
+                                **(
+                                    {
+                                        "planning_mapping": "fallback_unverified",
+                                        "criterion_verification": "not_assessed",
+                                    }
+                                    if index == fallback_ordinal
+                                    else {"planning_mapping": "unmapped"}
+                                    if index in unmapped_ordinals
+                                    else {}
+                                ),
+                            },
+                            ensure_ascii=False,
+                        ),
                         created_at=now,
                         updated_at=now,
                     )
@@ -245,7 +350,12 @@ class ResearchPlanningCoordinator:
             run.updated_at = now
             step.status = "completed"
             step.completed_at = now
-            step.metadata_json = self._step_metadata(fallback_reason)
+            step_metadata = json.loads(self._step_metadata(fallback_reason) or "{}")
+            if mapping_metadata is not None:
+                step_metadata["criterion_mapping"] = mapping_metadata
+            step.metadata_json = (
+                json.dumps(step_metadata, sort_keys=True) if step_metadata else None
+            )
             session.commit()
             return ids
 

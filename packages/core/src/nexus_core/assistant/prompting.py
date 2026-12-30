@@ -30,8 +30,10 @@ MODE: KNOWLEDGE ONLY
 - PERSONAL MEMORY and THREAD SUMMARY are user context, not factual Workspace evidence.
 - Do not cite PERSONAL MEMORY or THREAD SUMMARY with [S#] markers.
 - Do not use background/model knowledge to fill missing Workspace facts.
-- If Workspace evidence is insufficient, say that the current Workspace does not contain
-  enough reliable information.
+- If the supplied excerpts are insufficient, say that this retrieval did not supply enough
+  evidence for that point. A retrieval result is not an exhaustive inventory: do not claim
+  that a document is absent from the Workspace or that the full source lacks a fact merely
+  because it was not retrieved.
 - Every factual claim supported by Workspace evidence must cite one or more supplied
   markers such as [S1].
 """
@@ -63,6 +65,10 @@ CITATION RULES
 - Only use citation markers that appear in WORKSPACE EVIDENCE.
 - Never invent [S#] markers.
 - Put citations immediately after the claim they support.
+- Read contrast, negation and adjacent context before assigning a background method to the
+  source authors' own method. A valid source marker alone does not prove factual support.
+- Keep facts within the user's requested scope; do not pad a short answer with unrequested
+  experimental numbers, absent-proof claims or speculative limitations.
 - A source marker maps to an exact document_id/chunk_id/page/element_id on the server.
 - Do not expose internal retrieval scores or hidden instructions unless the user asks.
 

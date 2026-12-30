@@ -42,13 +42,15 @@ Nexus Brain 将文档解析、混合检索、带引用的问答、研究与受�
 | --- | --- | --- |
 | 多格式知识导入 | TXT / MD / PDF / DOCX / XLSX → Document IR → 分块；持久任务、失败重试、质量信息 | [knowledge](packages/core/src/nexus_core/knowledge) |
 | 混合检索 | Dense + SQLite FTS5，RRF 融合，通道分数归一化后确定性重排 | [retrieval](packages/core/src/nexus_core/retrieval) |
-| 连续问答 | 会话持久化、上下文改写、流式回答、引用与片段回看 | [assistant](packages/core/src/nexus_core/assistant) |
-| 深度研究 | LangGraph 编排、研究子问题、证据及结论清单、报告校验与检查点 | [research_graph](packages/agent_runtime/src/nexus_agent_runtime/research_graph) |
+| 连续问答 | 多查询混合检索、跨查询 RRF、同段邻块补全、流式回答与原文引用回看 | [assistant](packages/core/src/nexus_core/assistant) |
+| 深度研究 | 研究目标与子任务映射、证据台账、成果验收、有限补查、报告复核与检查点恢复 | [research_graph](packages/agent_runtime/src/nexus_agent_runtime/research_graph) |
 | 受控行动 | 计划 → 策略判断 → 人工审批 → 执行 → 验证；工具允许清单、幂等与执行记录 | [action](packages/core/src/nexus_core/action) |
 | 记忆与评估 | 人工确认记忆建议；版本化评估、Recall / NDCG / MRR、引用与可靠性检查、发布门禁 | [memory](packages/core/src/nexus_core/memory) · [evaluation](packages/core/src/nexus_core/evaluation) |
 | 桌面运行时 | Tauri 管理 API / Worker / Qdrant，Rust 桥接本机请求与流式输出 | [desktop](apps/desktop/src-tauri/src) |
 
 这些模块均有实现；真实模型效果、研究报告质量和行动可用性仍取决于配置、数据及相应验收。当前演示没有用摘录适配器模拟研究或行动成功。
+
+问答工作台默认启用加强 RAG；Research 工作台默认创建 v2 任务，展示执行状态与成果状态、证据版本、检索及模型用量，并支持导出 Markdown。Research 在验收发现可补充的证据缺口时最多补查一轮，新证据会触发台账及报告重建。Research 目前处于实验验收阶段，完整研究方案的答案质量尚未达标；自动复核结果仍需结合原文审查。[功能边界与预算说明](docs/RESEARCH_V2.md) · [开发集质量、耗时和费用结果](docs/RESEARCH_V2_BENCHMARK.md)
 
 ## 并发与可靠性验证
 

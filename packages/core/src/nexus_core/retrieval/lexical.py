@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -57,10 +57,17 @@ def search_lexical(
     workspace_id: str,
     query: str,
     limit: int,
+    document_ids: list[str] | None = None,
 ) -> list[LexicalHit]:
+    if document_ids == []:
+        return []
     expression = build_fts_query(query)
     if expression is None:
-        return _search_like(session, workspace_id=workspace_id, query=query, limit=limit)
+        return _search_like(
+            session, workspace_id=workspace_id, query=query, limit=limit, document_ids=document_ids
+        )
+
+    scope_sql = " AND dc.document_id IN :document_ids" if document_ids is not None else ""
 
     statement = text(
         """
@@ -73,20 +80,30 @@ def search_lexical(
           AND dc.workspace_id = :workspace_id
           AND d.status = 'ready'
           AND d.archived_at IS NULL
+        """
+        + scope_sql
+        + """
         ORDER BY bm25_score ASC, dc.chunk_index ASC
         LIMIT :limit
         """
     )
+    parameters: dict[str, object] = {
+        "query": expression,
+        "workspace_id": workspace_id,
+        "limit": limit,
+    }
+    if document_ids is not None:
+        statement = statement.bindparams(bindparam("document_ids", expanding=True))
+        parameters["document_ids"] = document_ids
     try:
-        rows = session.execute(
-            statement,
-            {"query": expression, "workspace_id": workspace_id, "limit": limit},
-        ).all()
+        rows = session.execute(statement, parameters).all()
     except OperationalError:
         # A defensive fallback keeps short-lived developer databases queryable if an old SQLite
         # build lacks the trigram tokenizer. The G5A migration/test gate still verifies FTS5 on the
         # supported Windows runtime.
-        return _search_like(session, workspace_id=workspace_id, query=query, limit=limit)
+        return _search_like(
+            session, workspace_id=workspace_id, query=query, limit=limit, document_ids=document_ids
+        )
 
     return [
         LexicalHit(chunk_id=str(row.chunk_id), score=max(0.0, -float(row.bm25_score)))
@@ -100,14 +117,17 @@ def _search_like(
     workspace_id: str,
     query: str,
     limit: int,
+    document_ids: list[str] | None = None,
 ) -> list[LexicalHit]:
+    if document_ids == []:
+        return []
     normalized = query.strip().casefold()
     if not normalized:
         return []
     escaped = normalized.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    rows = session.execute(
-        text(
-            """
+    scope_sql = " AND dc.document_id IN :document_ids" if document_ids is not None else ""
+    statement = text(
+        """
             SELECT dc.id AS chunk_id,
                    dc.text AS text
             FROM document_chunks AS dc
@@ -116,16 +136,22 @@ def _search_like(
               AND d.status = 'ready'
               AND d.archived_at IS NULL
               AND lower(dc.text) LIKE :pattern ESCAPE '\\'
+            """
+        + scope_sql
+        + """
             ORDER BY dc.chunk_index ASC
             LIMIT :limit
             """
-        ),
-        {
-            "workspace_id": workspace_id,
-            "pattern": f"%{escaped}%",
-            "limit": limit,
-        },
-    ).all()
+    )
+    parameters: dict[str, object] = {
+        "workspace_id": workspace_id,
+        "pattern": f"%{escaped}%",
+        "limit": limit,
+    }
+    if document_ids is not None:
+        statement = statement.bindparams(bindparam("document_ids", expanding=True))
+        parameters["document_ids"] = document_ids
+    rows = session.execute(statement, parameters).all()
     hits: list[LexicalHit] = []
     for row in rows:
         haystack = str(row.text).casefold()

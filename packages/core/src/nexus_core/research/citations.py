@@ -4,17 +4,24 @@ import json
 from dataclasses import dataclass
 from uuid import uuid4
 
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from nexus_core.assistant.citations import CitationSource, validate_answer_citations
 from nexus_core.errors import ApiError
 from nexus_core.knowledge.repository import DocumentChunkRepository, DocumentRepository
 from nexus_core.observability import record_event
+from nexus_core.research.evidence import evidence_fingerprint
 from nexus_core.research.repository import (
     ResearchClaimRepository,
     ResearchEvidenceRepository,
     ResearchReportRepository,
     ResearchStepRepository,
+)
+from nexus_core.research.schemas import ResearchReportDraftOutput
+from nexus_core.research.synthesis import (
+    REPORT_CLAIM_CONTRACT_VERSION,
+    ResearchSynthesisCoordinator,
 )
 from nexus_core.storage import StorageRuntime
 from nexus_core.storage.models import (
@@ -145,16 +152,17 @@ class ResearchCitationValidator:
                 if bucket is not None:
                     bucket[relation.relation].append(relation.evidence_id)
 
-            referenced_claim_ids = self._draft_claim_ids(draft)
-            unknown_claims = referenced_claim_ids - set(claim_by_id)
-            if unknown_claims:
-                raise ApiError(
-                    code="RESEARCH_REPORT_INVALID_CLAIM_REFERENCE",
-                    message="The report references claims outside the current research run.",
-                    status_code=409,
-                    details={"invalid_reference_count": len(unknown_claims)},
-                )
+            output = self._draft_output(report, draft)
+            ResearchSynthesisCoordinator.validate_claim_references(
+                output,
+                claim_by_id=claim_by_id,
+                conflicted_claim_ids={
+                    relation.claim_id for relation in relations if relation.relation == "conflict"
+                },
+            )
+            ResearchSynthesisCoordinator.reject_model_citation_markers(output)
 
+            referenced_claim_ids = self._draft_claim_ids(draft)
             evidence_ids = self._evidence_ids_for_claims(
                 referenced_claim_ids,
                 relations_by_claim=relations_by_claim,
@@ -184,6 +192,29 @@ class ResearchCitationValidator:
                 evidence_to_label=evidence_to_label,
                 sources=sources,
             )
+            if run.contract_version >= 2:
+                assessment = json.loads(run.assessment_json or "{}")
+                scope = json.loads(run.scope_json or "{}")
+                coverage_lines = [
+                    f"- {item.get('criterion_id')}: {item.get('status')} - {item.get('reason', '')}"
+                    for item in assessment.get("criteria", [])
+                ]
+                review_scope_markdown = (
+                    "\n\n## Delivery / Review Scope\n\n"
+                    f"研究目标: {run.query}\n\n"
+                    f"证据版本: {run.evidence_revision}; 成果状态: {run.quality_status}; "
+                    f"停止原因: {run.stop_reason or 'none'}。\n\n"
+                    "自动语义审查仅作风险筛查, 独立人工正确性尚未评估。\n\n"
+                    + "\n".join(coverage_lines)
+                    + "\n\n用户给定条件: "
+                    + json.dumps(scope.get("given_facts", []), ensure_ascii=False)
+                    + "\n\n待验证假设: "
+                    + json.dumps(scope.get("assumptions", []), ensure_ascii=False)
+                    + "\n\n未知条件: "
+                    + json.dumps(scope.get("unknowns", []), ensure_ascii=False)
+                )
+                # Scope metadata is user/model text, never a source-label channel.
+                markdown += review_scope_markdown.replace("[", "&#91;").replace("]", "&#93;")
             normalized_markdown, used_sources = validate_answer_citations(
                 markdown,
                 sources,
@@ -199,6 +230,9 @@ class ResearchCitationValidator:
             validation_payload = {
                 "status": "passed",
                 "validator": "workspace-citation-v1",
+                "claim_contract_version": REPORT_CLAIM_CONTRACT_VERSION,
+                "validation_scope": "provenance_and_structure",
+                "semantic_support": "not_assessed",
                 "cited_claim_count": len(referenced_claim_ids),
                 "source_count": len(sources),
                 "sections": section_validation,
@@ -255,9 +289,12 @@ class ResearchCitationValidator:
             step.error_code = None
             step.metadata_json = json.dumps(
                 {
+                    "claim_contract_version": REPORT_CLAIM_CONTRACT_VERSION,
                     "cited_claim_count": len(referenced_claim_ids),
                     "source_count": len(sources),
                     "validation_status": "passed",
+                    "validation_scope": "provenance_and_structure",
+                    "semantic_support": "not_assessed",
                 },
                 sort_keys=True,
                 separators=(",", ":"),
@@ -307,6 +344,21 @@ class ResearchCitationValidator:
             ),
         )
         for item in ordered:
+            allowed = (
+                None
+                if run.allowed_document_ids_json is None
+                else json.loads(run.allowed_document_ids_json)
+            )
+            if (
+                run.contract_version >= 2
+                and allowed is not None
+                and item.document_id not in allowed
+            ):
+                raise ApiError(
+                    code="RESEARCH_DOCUMENT_SCOPE_INVALID",
+                    message="Citation crossed the selected research document scope.",
+                    status_code=409,
+                )
             if item.workspace_id != run.workspace_id or item.run_id != run.id:
                 raise ApiError(
                     code="RESEARCH_WORKSPACE_ISOLATION_VIOLATION",
@@ -330,6 +382,15 @@ class ResearchCitationValidator:
                     status_code=409,
                 )
             ordinal = len(sources) + 1
+            if (
+                run.contract_version >= 2
+                and evidence_fingerprint(chunk.text) != item.normalized_fingerprint
+            ):
+                raise ApiError(
+                    code="RESEARCH_CITATION_CONTENT_CHANGED",
+                    message="Source content changed after research evidence was captured.",
+                    status_code=409,
+                )
             label = f"S{ordinal}"
             excerpt = " ".join(item.excerpt.split())
             if len(excerpt) > 320:
@@ -466,12 +527,15 @@ class ResearchCitationValidator:
             )
 
         source_lines = [self._source_line(source) for source in sources]
+        findings_text = "\n\n".join(finding_parts) or (
+            "本报告没有事实发现条目。不能形成有证据支持的正向结论。请参阅 Conflicts / Uncertainty。"
+        )
         markdown = (
             "# Research Report\n\n"
             "## Executive Summary\n\n"
             f"{report.executive_summary.strip()}{self._marker_text(executive_markers)}\n\n"
             "## Findings\n\n"
-            f"{'\n\n'.join(finding_parts)}\n\n"
+            f"{findings_text}\n\n"
             "## Evidence\n\n"
             f"{'\n'.join(evidence_lines)}\n\n"
             "## Conflicts / Uncertainty\n\n"
@@ -585,6 +649,22 @@ class ResearchCitationValidator:
         ):
             raise ResearchCitationValidator._invalid_draft()
         return payload
+
+    @staticmethod
+    def _draft_output(
+        report: ResearchReportModel,
+        draft: dict[str, object],
+    ) -> ResearchReportDraftOutput:
+        payload = {key: value for key, value in draft.items() if key != "schema_version"}
+        payload.update(
+            executive_summary=report.executive_summary,
+            conflicts_uncertainty=report.conflicts_uncertainty,
+            conclusion=report.conclusion,
+        )
+        try:
+            return ResearchReportDraftOutput.model_validate(payload)
+        except ValidationError as error:
+            raise ResearchCitationValidator._invalid_draft() from error
 
     @staticmethod
     def _evidence_id_for_label(

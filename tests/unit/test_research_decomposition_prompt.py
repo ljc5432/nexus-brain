@@ -21,5 +21,9 @@ def test_decomposition_prompt_defines_retrieval_task_and_evidence_diversity_cont
     assert "Use up to 6" in prompt
     assert "produce retrieval_query" in prompt
     assert "actual search input for the retrieval engine" in prompt
-    assert "do not repeat its title in retrieval_query" in prompt
+    assert "Use 1 to 2 sub-questions for a narrow factual request" in prompt
+    assert "Keep model names, document names or distinctive method names" in prompt
+    assert "should not search only generic task words" in prompt
     assert "provide quotes" in prompt
+    assert "Never create a sub-question merely to find" in prompt
+    assert "method-specific sub-question" in prompt

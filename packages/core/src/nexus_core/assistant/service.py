@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from nexus_core.assistant.citations import (
     CitationSource,
-    build_citation_sources,
+    build_citation_sources_for_strategy,
     validate_answer_citations,
 )
 from nexus_core.assistant.prompting import build_assistant_prompt, build_model_only_prompt
@@ -46,6 +46,8 @@ from nexus_core.model_gateway.service import ModelService
 from nexus_core.observability import record_event
 from nexus_core.retrieval.schemas import RetrievalRequest, RetrievalResponse
 from nexus_core.retrieval.service import RetrievalService
+from nexus_core.retrieval.strong import StrongRetrievalService
+from nexus_core.retrieval.strong_schemas import StrongRetrievalRequest
 from nexus_core.storage.models import (
     ConversationMessageModel,
     ConversationModel,
@@ -189,17 +191,37 @@ class AssistantService:
                 assistant_message_id=assistant_message.id,
             )
 
-            retrieval = await self.retrieval.retrieve(
-                RetrievalRequest(
-                    workspace_id=conversation.workspace_id,
-                    query=understanding.retrieval_query,
-                    top_k=5,
-                    dense_limit=20,
-                    lexical_limit=20,
-                    neighbor_window=1,
-                    max_context_chars=8_000,
+            strong_trace: dict[str, object] | None = None
+            retrieval_queries = [understanding.retrieval_query]
+            if payload.retrieval_strategy == "strong":
+                rewrite_model = self.models.get_settings().default_generation_model_id
+                strong = await StrongRetrievalService(
+                    self.session,
+                    model_runtime=self.models.runtime,
+                    vector_index=self.retrieval.vector_index,
+                ).retrieve(
+                    StrongRetrievalRequest(
+                        workspace_id=conversation.workspace_id,
+                        query=understanding.retrieval_query,
+                        generation_model_id=rewrite_model,
+                        rewrite=rewrite_model is not None,
+                    )
                 )
-            )
+                retrieval = strong.retrieval
+                strong_trace = strong.trace
+                retrieval_queries = list(strong.trace.get("queries", retrieval_queries))
+            else:
+                retrieval = await self.retrieval.retrieve(
+                    RetrievalRequest(
+                        workspace_id=conversation.workspace_id,
+                        query=understanding.retrieval_query,
+                        top_k=5,
+                        dense_limit=20,
+                        lexical_limit=20,
+                        neighbor_window=1,
+                        max_context_chars=8_000,
+                    )
+                )
             has_evidence, evidence_reason = _assess_workspace_evidence(retrieval)
             assistant_message.retrieval_trace_json = json.dumps(
                 {
@@ -214,6 +236,7 @@ class AssistantService:
                         "reason": evidence_reason,
                     },
                     "trace": retrieval.trace.model_dump(mode="json"),
+                    "strong_retrieval": strong_trace,
                 },
                 ensure_ascii=False,
             )
@@ -239,6 +262,8 @@ class AssistantService:
                     fused_candidates=retrieval.trace.fused_candidates,
                     total_ms=retrieval.trace.total_ms,
                     warnings=retrieval.trace.warnings,
+                    strategy_id=retrieval.trace.strategy_id,
+                    retrieval_queries=retrieval_queries,
                 ),
             )
 
@@ -274,7 +299,13 @@ class AssistantService:
                 )
                 return
 
-            sources = build_citation_sources(self.session, retrieval) if has_evidence else []
+            sources = (
+                build_citation_sources_for_strategy(
+                    self.session, retrieval, strategy=payload.retrieval_strategy
+                )
+                if has_evidence
+                else []
+            )
             generation_model_id = self._default_generation_model_id()
             assistant_message.generation_model_id = generation_model_id
             assistant_message.updated_at = utc_now()
